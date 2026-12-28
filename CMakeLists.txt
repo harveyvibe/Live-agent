@@ -154,7 +154,7 @@ if(SNIPPET_BUILD_APP)
       $<$<CONFIG:Release>:-s>
     )
   elseif(MSVC)
-    target_link_options(snippet PRIVATE /SUBSYSTEM:WINDOWS)
+    target_link_options(snippet PRIVATE /SUBSYSTEM:WINDOWS /MANIFEST:NO)
     if(CMAKE_BUILD_TYPE STREQUAL "Release")
       target_compile_options(snippet PRIVATE /O2 /GL)
       target_link_options(snippet PRIVATE /LTCG)
