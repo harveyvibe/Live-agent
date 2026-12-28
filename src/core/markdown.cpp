@@ -1,0 +1,213 @@
+#include "core/markdown.hpp"
+
+#include "core/utf8.hpp"
+
+#include <cctype>
+#include <charconv>
+
+namespace snippet::core {
+namespace {
+
+std::string find_source_url(const std::vector<Source>& sources, std::size_t id) {
+  for (const auto& s : sources) {
+    if (s.id == id)
+      return s.url;
+  }
+  return {};
+}
+
+std::vector<InlineSpan> parse_inline(std::string_view line, const std::vector<Source>& sources) {
+  std::vector<InlineSpan> spans;
+  std::string plain;
+
+  auto flush_plain = [&]() {
+    if (!plain.empty()) {
+      spans.push_back(InlineSpan{InlineStyle::Plain, std::move(plain), {}});
+      plain.clear();
+    }
+  };
+
+  std::size_t i = 0;
+  while (i < line.size()) {
+    // Inline code: `...`
+    if (line[i] == '`') {
+      const std::size_t end = line.find('`', i + 1);
+      if (end != std::string_view::npos) {
+        flush_plain();
+        spans.push_back(
+            InlineSpan{InlineStyle::Code, std::string(line.substr(i + 1, end - i - 1)), {}});
+        i = end + 1;
+        continue;
+      }
+    }
+
+    // Bold: **...**
+    if (i + 1 < line.size() && line[i] == '*' && line[i + 1] == '*') {
+      const std::size_t end = line.find("**", i + 2);
+      if (end != std::string_view::npos && end > i + 2) {
+        flush_plain();
+        spans.push_back(
+            InlineSpan{InlineStyle::Bold, std::string(line.substr(i + 2, end - i - 2)), {}});
+        i = end + 2;
+        continue;
+      }
+    }
+
+    // Italic: *...*
+    if (line[i] == '*' && (i + 1 < line.size() && line[i + 1] != ' ')) {
+      const std::size_t end = line.find('*', i + 1);
+      if (end != std::string_view::npos && end > i + 1) {
+        flush_plain();
+        spans.push_back(
+            InlineSpan{InlineStyle::Italic, std::string(line.substr(i + 1, end - i - 1)), {}});
+        i = end + 1;
+        continue;
+      }
+    }
+
+    // Link [text](url) or citation [1].
+    if (line[i] == '[') {
+      const std::size_t close_br = line.find(']', i + 1);
+      if (close_br != std::string_view::npos) {
+        const std::string_view inside = line.substr(i + 1, close_br - i - 1);
+        if (close_br + 1 < line.size() && line[close_br + 1] == '(') {
+          const std::size_t close_paren = line.find(')', close_br + 2);
+          if (close_paren != std::string_view::npos) {
+            const std::string_view url = line.substr(close_br + 2, close_paren - close_br - 2);
+            flush_plain();
+            spans.push_back(InlineSpan{InlineStyle::Link, std::string(inside), std::string(url)});
+            i = close_paren + 1;
+            continue;
+          }
+        }
+        bool all_digits = !inside.empty();
+        for (char c : inside) {
+          if (!std::isdigit(static_cast<unsigned char>(c))) {
+            all_digits = false;
+            break;
+          }
+        }
+        if (all_digits) {
+          std::size_t cid = 0;
+          const auto [ptr, ec] = std::from_chars(inside.data(), inside.data() + inside.size(), cid);
+          if (ec == std::errc{} && ptr == inside.data() + inside.size() && cid > 0) {
+            const std::string url = find_source_url(sources, cid);
+            if (!url.empty() || sources.empty()) {
+              flush_plain();
+              spans.push_back(
+                  InlineSpan{InlineStyle::Citation, "[" + std::string(inside) + "]", url});
+              i = close_br + 1;
+              continue;
+            }
+          }
+        }
+      }
+    }
+
+    plain.push_back(line[i]);
+    ++i;
+  }
+
+  flush_plain();
+  return spans;
+}
+
+} // namespace
+
+MarkdownDocument parse_markdown(std::string_view input, const std::vector<Source>& sources) {
+  const std::string normalized = utf8::normalize_lf(input);
+  MarkdownDocument doc;
+
+  bool in_code = false;
+  std::string code_lang;
+  std::string code_buf;
+
+  std::size_t pos = 0;
+  while (pos <= normalized.size()) {
+    const std::size_t nl = normalized.find('\n', pos);
+    const std::string_view line = (nl == std::string_view::npos)
+                                      ? std::string_view(normalized).substr(pos)
+                                      : std::string_view(normalized).substr(pos, nl - pos);
+
+    const std::string_view trimmed = utf8::trim_ascii(line);
+
+    if (trimmed.starts_with("```")) {
+      if (!in_code) {
+        in_code = true;
+        code_lang = std::string(utf8::trim_ascii(trimmed.substr(3)));
+        code_buf.clear();
+      } else {
+        MarkdownBlock blk;
+        blk.kind = BlockKind::CodeBlock;
+        blk.language = code_lang;
+        blk.raw_code = code_buf;
+        doc.blocks.push_back(std::move(blk));
+        in_code = false;
+        code_lang.clear();
+        code_buf.clear();
+      }
+    } else if (in_code) {
+      if (!code_buf.empty())
+        code_buf.push_back('\n');
+      code_buf.append(line);
+    } else if (!trimmed.empty()) {
+      // Heading (#..######).
+      std::size_t hashes = 0;
+      while (hashes < trimmed.size() && trimmed[hashes] == '#' && hashes < 6) {
+        ++hashes;
+      }
+      if (hashes > 0 && hashes < trimmed.size() && trimmed[hashes] == ' ') {
+        MarkdownBlock blk;
+        blk.kind = BlockKind::Heading;
+        blk.heading_level = static_cast<int>(hashes);
+        blk.spans = parse_inline(utf8::trim_ascii(trimmed.substr(hashes + 1)), sources);
+        doc.blocks.push_back(std::move(blk));
+      } else if (trimmed.starts_with("> ")) {
+        MarkdownBlock blk;
+        blk.kind = BlockKind::BlockQuote;
+        blk.spans = parse_inline(trimmed.substr(2), sources);
+        doc.blocks.push_back(std::move(blk));
+      } else if (trimmed.starts_with("- ") || trimmed.starts_with("* ")) {
+        MarkdownBlock blk;
+        blk.kind = BlockKind::ListItem;
+        blk.spans = parse_inline(trimmed.substr(2), sources);
+        doc.blocks.push_back(std::move(blk));
+      } else {
+        MarkdownBlock blk;
+        blk.kind = BlockKind::Paragraph;
+        blk.spans = parse_inline(trimmed, sources);
+        doc.blocks.push_back(std::move(blk));
+      }
+    }
+
+    if (nl == std::string_view::npos)
+      break;
+    pos = nl + 1;
+  }
+
+  // Handle streaming unclosed code block gracefully.
+  if (in_code) {
+    MarkdownBlock blk;
+    blk.kind = BlockKind::CodeBlock;
+    blk.language = code_lang;
+    blk.raw_code = code_buf;
+    doc.blocks.push_back(std::move(blk));
+  }
+
+  return doc;
+}
+
+std::string format_reply_for_copy(std::string_view markdown, const std::vector<Source>& sources) {
+  std::string out(markdown);
+  if (!sources.empty()) {
+    out.append("\n\nSources:\n");
+    for (const auto& s : sources) {
+      out.append("[" + std::to_string(s.id) + "] " + s.title + " — " + s.url + "\n");
+    }
+    while (!out.empty() && out.back() == '\n')
+      out.pop_back();
+  }
+  return out;
+}
+
+} // namespace snippet::core

@@ -1,0 +1,24 @@
+# Build outputs
+build/
+out/
+dist/
+.cache/
+
+# IDE & editor files
+.vs/
+.vscode/
+*.user
+*.suo
+*.pdb
+*.ilk
+*.obj
+*.o
+*.a
+*.lib
+*.exe
+*.zip
+*.log
+
+# Local env overrides
+.env.local
+*.tmp
