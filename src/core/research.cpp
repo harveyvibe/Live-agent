@@ -148,7 +148,8 @@ void collect_items_from_array(const nlohmann::json& arr, std::vector<Source>& ou
 
     std::string title = parsed.value().host;
     if (item.contains("title") && item.at("title").is_string()) {
-      const std::string t = std::string(utf8::trim_ascii(item.at("title").get<std::string>()));
+      const std::string t =
+          std::string(utf8::trim_ascii(item.at("title").get_ref<const std::string&>()));
       if (!t.empty())
         title = utf8::bounded(t, 200);
     }
@@ -158,7 +159,7 @@ void collect_items_from_array(const nlohmann::json& arr, std::vector<Source>& ou
       for (const auto& snip : item.at("snippets")) {
         if (!snip.is_string())
           continue;
-        const std::string_view s = utf8::trim_ascii(snip.get<std::string>());
+        const std::string_view s = utf8::trim_ascii(snip.get_ref<const std::string&>());
         if (s.empty())
           continue;
         if (!excerpt.empty())
@@ -171,7 +172,7 @@ void collect_items_from_array(const nlohmann::json& arr, std::vector<Source>& ou
     if (excerpt.empty()) {
       for (const char* key : {"description", "snippet", "summary"}) {
         if (item.contains(key) && item.at(key).is_string()) {
-          excerpt = std::string(utf8::trim_ascii(item.at(key).get<std::string>()));
+          excerpt = std::string(utf8::trim_ascii(item.at(key).get_ref<const std::string&>()));
           if (!excerpt.empty())
             break;
         }
@@ -182,7 +183,7 @@ void collect_items_from_array(const nlohmann::json& arr, std::vector<Source>& ou
     std::optional<std::string> published;
     for (const char* key : {"page_age", "published_at", "publishedAt", "date"}) {
       if (item.contains(key) && item.at(key).is_string()) {
-        const std::string_view v = utf8::trim_ascii(item.at(key).get<std::string>());
+        const std::string_view v = utf8::trim_ascii(item.at(key).get_ref<const std::string&>());
         if (!v.empty()) {
           published = std::string(v);
           break;
