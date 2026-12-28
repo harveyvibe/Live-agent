@@ -5,14 +5,17 @@ string(STRIP "${SNIPPET_VERSION_RAW}" SNIPPET_VERSION)
 
 project(snippet VERSION ${SNIPPET_VERSION} LANGUAGES C CXX)
 
+if(NOT WIN32)
+  message(FATAL_ERROR "Snippet C++ targets Windows only.")
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-option(SNIPPET_BUILD_APP "Build the native Windows GUI application" ${WIN32})
+option(SNIPPET_BUILD_APP "Build the native Windows GUI application" ON)
 option(SNIPPET_BUILD_TESTS "Build unit and integration tests" ON)
 option(SNIPPET_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
-option(SNIPPET_ENABLE_SANITIZERS "Enable ASan and UBSan (GCC/Clang)" OFF)
 
 include(cmake/CompilerWarnings.cmake)
 
@@ -36,21 +39,14 @@ add_custom_command(
 
 add_custom_target(snippet_generate_prompts DEPENDS "${SNIPPET_PROMPTS_HEADER}")
 
-# Global definitions.
-if(WIN32)
-  add_compile_definitions(
-    WIN32_LEAN_AND_MEAN
-    NOMINMAX
-    UNICODE
-    _UNICODE
-    _WIN32_WINNT=0x0A00
-  )
-endif()
-
-if(SNIPPET_ENABLE_SANITIZERS AND NOT MSVC)
-  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
-  add_link_options(-fsanitize=address,undefined)
-endif()
+# Global Windows definitions.
+add_compile_definitions(
+  WIN32_LEAN_AND_MEAN
+  NOMINMAX
+  UNICODE
+  _UNICODE
+  _WIN32_WINNT=0x0A00
+)
 
 # Cross-platform core library.
 add_library(snippet_core STATIC
@@ -90,13 +86,8 @@ target_compile_definitions(snippet_core
 )
 snippet_set_warnings(snippet_core)
 
-if(UNIX AND NOT APPLE)
-  find_package(Threads REQUIRED)
-  target_link_libraries(snippet_core PUBLIC Threads::Threads)
-endif()
-
 # Windows native platform layer.
-if(WIN32 AND SNIPPET_BUILD_APP)
+if(SNIPPET_BUILD_APP)
   add_library(snippet_win32 STATIC
     src/win32/win_utils.cpp
     src/win32/winhttp_client.cpp
@@ -191,7 +182,7 @@ if(SNIPPET_BUILD_TESTS)
   snippet_set_warnings(snippet_core_tests)
   add_test(NAME snippet_core_tests COMMAND snippet_core_tests)
 
-  if(WIN32 AND SNIPPET_BUILD_APP)
+  if(SNIPPET_BUILD_APP)
     add_executable(snippet_win32_tests
       tests/test_main.cpp
       tests/test_win32_smoke.cpp

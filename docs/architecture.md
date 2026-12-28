@@ -30,7 +30,7 @@ flowchart TD
   core --> web
 ```
 
-> **Note on CMake targets:** In `CMakeLists.txt`, `snippet_core` and `snippet_win32` are static libraries. The UI layer (`src/ui/*.cpp`, `src/main.cpp`, and `src/resources/snippet.rc`) is compiled directly into the `snippet` (`snippet.exe`) executable target and links against `snippet_win32`, which publicly links `snippet_core`. On Linux (`linux-core-asan`), only `snippet_core` and `snippet_core_tests` are built.
+> **Note on CMake targets:** In `CMakeLists.txt`, `snippet_core` and `snippet_win32` are static libraries. The UI layer (`src/ui/*.cpp`, `src/main.cpp`, and `src/resources/snippet.rc`) is compiled directly into the `snippet` (`snippet.exe`) executable target and links against `snippet_win32`, which publicly links `snippet_core`. The build explicitly targets Windows only (`if(NOT WIN32) message(FATAL_ERROR ...)`).
 
 ---
 
@@ -38,7 +38,7 @@ flowchart TD
 
 ### 1. Core Layer — `snippet_core` (`src/core/`)
 
-Cross-platform C++20 domain logic with no Win32 dependencies (compiled and sanitizer-tested on both Windows and Linux).
+Pure C++20 domain logic separated from Win32 UI/OS adapters for clean testability with `doctest`.
 
 | Module | Responsibility |
 | --- | --- |
@@ -124,37 +124,41 @@ Native Windows adapters implementing `snippet_core` abstractions and OS integrat
 
 ---
 
-## CMake Presets
+## CMake Presets (Windows Only)
 
-| Preset | Platform / Toolchain | Build Type | App | Tests | Sanitizers | `-Werror`/`/WX` |
-| --- | --- | --- | --- | --- | --- | --- |
-| `windows-mingw-release` | Windows MinGW-w64 UCRT64 | Release | ON | ON | OFF | ON |
-| `windows-mingw-debug` | Windows MinGW-w64 UCRT64 | Debug | ON | ON | OFF | OFF |
-| `windows-msvc-release` | Windows MSVC x64 | Release | ON | ON | OFF | ON |
-| `windows-msvc-debug` | Windows MSVC x64 | Debug | ON | ON | OFF | OFF |
-| `linux-core-asan` | Linux GCC/Clang | Debug | OFF | ON | ASan + UBSan | ON |
+| Preset | Platform / Toolchain | Build Type | App | Tests | `-Werror`/`/WX` |
+| --- | --- | --- | --- | --- | --- |
+| `windows-mingw-release` | Windows MinGW-w64 UCRT64 | Release | ON | ON | ON |
+| `windows-mingw-debug` | Windows MinGW-w64 UCRT64 | Debug | ON | ON | OFF |
+| `windows-msvc-release` | Windows MSVC x64 | Release | ON | ON | ON |
+| `windows-msvc-debug` | Windows MSVC x64 | Debug | ON | ON | OFF |
 
 ---
 
-## CI/CD Workflows
+## CI/CD & Automated PR Workflows (Windows Only)
 
-### Local Runner — `scripts/ci.ps1`
-Reproduces core verification on Windows (PowerShell 5.1+ compatible). When `-Preset` begins with `windows-mingw`, it prepends `C:\msys64\ucrt64\bin` to `PATH` if present so legacy 32-bit MinGW toolchains are never picked up accidentally.
-
-1. Format check (`clang-format --dry-run --Werror`, skippable with `-SkipFormat`)
-2. Prompt (17 files), `VERSION` semver, and `CHANGELOG.md` heading verification
-3. `cmake --preset` + `cmake --build --preset`
-4. `ctest --preset --output-on-failure`
-5. Headless binary smoke checks (`snippet.exe --version`, `snippet.exe --smoke-test`)
-6. Portable ZIP packaging (`dist/Snippet-v<VERSION>-win64-portable.zip` + `dist/SHA256SUMS.txt`)
+### Local Runners
+- **`scripts/ci.ps1`** (PowerShell 5.1+ compatible): When `-Preset` begins with `windows-mingw`, it prepends `C:\msys64\ucrt64\bin` to `PATH` if present so legacy 32-bit MinGW toolchains are never picked up accidentally. Runs:
+  1. Format check (`clang-format --dry-run --Werror`, skippable with `-SkipFormat`)
+  2. Prompt (17 files), `VERSION` semver, and `CHANGELOG.md` heading verification
+  3. `cmake --preset` + `cmake --build --preset`
+  4. `ctest --preset --output-on-failure`
+  5. Headless binary smoke checks (`snippet.exe --version`, `snippet.exe --smoke-test`)
+  6. Portable ZIP packaging (`dist/Snippet-v<VERSION>-win64-portable.zip` + `dist/SHA256SUMS.txt`)
+- **`scripts/open-pr.ps1`** (PowerShell 5.1+ compatible): Ensures current branch is not `main`/`master` and working tree is clean, runs `scripts\ci.ps1`, pushes the branch to `origin`, and opens a GitHub PR via `gh pr create` using a structured template (unless an open PR already exists).
 
 ### Continuous Integration — `.github/workflows/ci.yml`
-Triggered on pushes to `main`/`master`, pull requests, and `workflow_dispatch`, with concurrency cancellation for superseded PR runs:
+Triggered on pushes to `main`/`master`/`feat/**`/`feature/**`/`fix/**`/`chore/**`/`refactor/**`/`docs/**`, pull requests, and `workflow_dispatch`, with concurrency cancellation for superseded runs on the same head branch (all jobs run on `windows-latest` with `pwsh`):
 
-- **`lint-and-format`** (`ubuntu-latest`): `clang-format --dry-run --Werror` on `src/` and `tests/`, `VERSION` semver check, 17 prompt files check, and `cppcheck --enable=warning,performance,portability --inline-suppr --suppress=missingIncludeSystem --error-exitcode=1 -I src --std=c++20 src/core/`.
-- **`core-tests-sanitizers`** (`ubuntu-latest`): configures `linux-core-asan`, builds `snippet_core_tests`, runs CTest with ASan + UBSan.
+- **`lint-and-format`** (`windows-latest` + MSYS2 `UCRT64`): `clang-format --dry-run --Werror` on `src/` and `tests/`, `VERSION` semver check, 17 prompt files check, `CHANGELOG.md` heading check, and `cppcheck --enable=warning,performance,portability --inline-suppr --suppress=missingIncludeSystem --error-exitcode=1 -I src --std=c++20 src/core/`.
 - **`build-windows-msvc`** (`windows-latest`, matrix `[debug, release]`): configures, builds, tests, runs `--version` & `--smoke-test`, and uploads the release `snippet.exe` artifact.
-- **`build-windows-mingw`** (`windows-latest`, MSYS2 `UCRT64`): configures, builds, tests, and runs `--version` & `--smoke-test` for `windows-mingw-release`.
+- **`build-windows-mingw`** (`windows-latest`, MSYS2 `UCRT64`): runs `scripts/ci.ps1 -Preset windows-mingw-release -SkipFormat` under `pwsh`.
+
+### Automated Pull Requests — `.github/workflows/auto-pr.yml`
+Triggered on pushes to `feat/**`, `feature/**`, `fix/**`, `chore/**`, `refactor/**`, and `docs/**` (`windows-latest`, `pwsh`). Creates a PR against the repository default branch using `gh pr create` if no open PR exists for the pushed branch. Requires repository setting *Settings > Actions > General > Workflow permissions > Allow GitHub Actions to create and approve pull requests*.
+
+### Agent Skills — `.agents/skills/`
+Contains trimmed Windows-only skills imported from [`obra/superpowers`](https://github.com/obra/superpowers) (Antigravity reference only, POSIX scripts and unrelated editor plugins removed) plus the repo-specific `pr-workflow` skill for branch isolation, `scripts\ci.ps1` verification, and automated PR handling.
 
 ### Release Automation — `.github/workflows/release.yml`
 Triggered on `v*` tag pushes and `workflow_dispatch` (`permissions: contents: write`):

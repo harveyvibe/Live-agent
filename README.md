@@ -22,7 +22,7 @@ A complete **native C++20 Windows rewrite** of [zavayu/snippet](https://github.c
 | **Prompt Templates** | 17 embedded Markdown prompt templates under `prompts/` compiled into `embedded_prompts.hpp` | Implemented |
 | **Security & Persistence** | Atomic `settings.json` writes; You.com API key stored only in Windows Credential Manager (`Snippet/You.com`) | Implemented |
 | **Desktop Integration** | System tray icon, configurable global hotkeys, single-instance guard, optional sign-in autostart | Implemented |
-| **CLI & CI Verification** | Headless `--version` and `--smoke-test` flags, `doctest` suites, ASan/UBSan on Linux, NSIS & portable ZIP | Implemented |
+| **CLI & CI Verification** | Headless `--version` and `--smoke-test` flags, `doctest` suites, Windows-only CI/CD, Auto-PR workflow, NSIS & portable ZIP | Implemented |
 
 ---
 
@@ -94,19 +94,32 @@ Use `windows-msvc-debug` for debug builds.
 .\build\windows-mingw-release\snippet.exe --smoke-test
 ```
 
-### Linux Core + Sanitizers (ASan + UBSan)
+---
 
-The platform-independent `snippet_core` library and unit tests build and run on Linux with AddressSanitizer and UndefinedBehaviorSanitizer:
+## Automated PR & Superpowers Workflow / Quy trình PR tự động (Windows Only)
 
-```bash
-cmake --preset linux-core-asan
-cmake --build --preset linux-core-asan --target snippet_core_tests
-ctest --preset linux-core-asan --output-on-failure
+Repo tích hợp bộ skill **`obra/superpowers`** đã cắt gọn **chỉ giữ phần dùng trên Windows + Antigravity** trong [`.agents/skills/`](.agents/skills/) (đã loại bỏ hoàn toàn `.sh`, `.ts`, hook/plugin IDE khác và tài liệu không liên quan):
+
+- `using-superpowers` (chỉ giữ `references/antigravity-tools.md`), `using-git-worktrees`, `finishing-a-development-branch`, `verification-before-completion`, `requesting-code-review`, `receiving-code-review`, `test-driven-development`, `systematic-debugging`, `writing-plans`, `executing-plans`, `dispatching-parallel-agents`.
+- **`pr-workflow`** ([`.agents/skills/pr-workflow/SKILL.md`](.agents/skills/pr-workflow/SKILL.md)): quy trình PR tự động dành riêng cho repo C++20 này trên PowerShell.
+
+### Mở PR tự động (local PowerShell)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\open-pr.ps1
 ```
+
+Hỗ trợ `-Base <branch>`, `-Title "<title>"`, `-Preset windows-mingw-release`, `-SkipVerify`, `-Draft`.
+
+### Mở PR tự động (GitHub Actions)
+
+Khi push nhánh `feat/**`, `feature/**`, `fix/**`, `chore/**`, `refactor/**`, hoặc `docs/**`, [`.github/workflows/auto-pr.yml`](.github/workflows/auto-pr.yml) chạy trên `windows-latest` (`pwsh`) và tự tạo PR theo [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md).
+
+> **Lưu ý cấu hình GitHub:** Bật *Settings > Actions > General > Workflow permissions > Allow GitHub Actions to create and approve pull requests*.
 
 ---
 
-## CI/CD Pipeline / Quy trình CI/CD
+## CI/CD Pipeline / Quy trình CI/CD (Windows Only)
 
 ### Local Reproducible CI (`scripts/ci.ps1`)
 
@@ -124,13 +137,13 @@ powershell -ExecutionPolicy Bypass -File scripts\ci.ps1
 powershell -ExecutionPolicy Bypass -File scripts\ci.ps1 -Preset windows-msvc-release -SkipFormat
 ```
 
-### GitHub Actions
+### GitHub Actions (100% `windows-latest` / `pwsh`)
 
-- **[`.github/workflows/ci.yml`](.github/workflows/ci.yml)**: Runs on push (`main`/`master`), pull requests, and manual dispatch:
-  - `lint-and-format` (Ubuntu: `clang-format`, `VERSION` semver, 17 prompt files, `cppcheck` on `src/core/`)
-  - `core-tests-sanitizers` (Ubuntu: `linux-core-asan`)
-  - `build-windows-msvc` (Windows matrix: `debug`, `release`; uploads release `snippet.exe` artifact)
-  - `build-windows-mingw` (Windows MSYS2 UCRT64: `windows-mingw-release`)
+- **[`.github/workflows/ci.yml`](.github/workflows/ci.yml)**: Runs on push (`main`/`master`/`feat/**`/`feature/**`/`fix/**`/`chore/**`/`refactor/**`/`docs/**`), pull requests, and manual dispatch:
+  - `lint-and-format` (`windows-latest` + MSYS2 UCRT64: `clang-format`, `VERSION` semver, 17 prompt files, `CHANGELOG.md` heading, `cppcheck` on `src/core/`)
+  - `build-windows-msvc` (`windows-latest` matrix: `debug`, `release`; uploads release `snippet.exe` artifact)
+  - `build-windows-mingw` (`windows-latest` MSYS2 UCRT64: runs `scripts/ci.ps1 -Preset windows-mingw-release -SkipFormat`)
+- **[`.github/workflows/auto-pr.yml`](.github/workflows/auto-pr.yml)**: Runs on feature/fix/chore/refactor/docs branch pushes (`windows-latest`, `pwsh`) and creates a PR automatically if none exists.
 - **[`.github/workflows/release.yml`](.github/workflows/release.yml)**: Runs on `v*` tags (and manual dispatch):
   - Validates tag matches `VERSION` and `CHANGELOG.md` contains `## v<VERSION>`
   - Builds, tests, and smoke-checks `windows-msvc-release`

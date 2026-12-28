@@ -30,14 +30,14 @@ enum class TemplateId {
 };
 
 struct Template {
-  TemplateId id;
+  TemplateId id = TemplateId::Assistant;
   std::string_view name;
   std::string_view source;
 };
 
 struct RenderError {
   enum class Kind { MissingValue, UnclosedPlaceholder };
-  Kind kind;
+  Kind kind = Kind::MissingValue;
   std::string_view template_name;
   std::string key;
 

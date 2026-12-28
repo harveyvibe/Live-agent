@@ -13,21 +13,13 @@ namespace {
 
 std::tm to_utc_tm(std::time_t t) {
   std::tm out{};
-#ifdef _WIN32
   gmtime_s(&out, &t);
-#else
-  gmtime_r(&t, &out);
-#endif
   return out;
 }
 
 std::tm to_local_tm(std::time_t t) {
   std::tm out{};
-#ifdef _WIN32
   localtime_s(&out, &t);
-#else
-  localtime_r(&t, &out);
-#endif
   return out;
 }
 

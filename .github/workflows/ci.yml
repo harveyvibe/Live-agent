@@ -1,120 +1,112 @@
-name: CI
+name: CI (Windows Only)
 
 on:
   push:
     branches:
       - main
       - master
+      - 'feat/**'
+      - 'feature/**'
+      - 'fix/**'
+      - 'chore/**'
+      - 'refactor/**'
+      - 'docs/**'
   pull_request:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
   lint-and-format:
-    name: Lint & Format
-    runs-on: ubuntu-latest
+    name: Lint & Format (Windows)
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install clang-format and cppcheck
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang-format cppcheck
+      - name: Setup MSYS2 UCRT64 lint tools
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-clang-tools-extra
+            mingw-w64-ucrt-x86_64-cppcheck
 
       - name: Check clang-format on src/ and tests/
-        shell: bash
+        shell: pwsh
         run: |
-          set -euo pipefail
-          mapfile -d '' files < <(find src tests -type f \( -name '*.hpp' -o -name '*.cpp' \) -print0 | sort -z)
-          if [ "${#files[@]}" -eq 0 ]; then
-            echo "No .hpp/.cpp files found under src/ or tests/."
-            exit 1
-          fi
-          clang-format --dry-run --Werror "${files[@]}"
+          $ErrorActionPreference = "Stop"
+          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
+          $files = @(Get-ChildItem -Path src, tests -Recurse -File -Include *.hpp, *.cpp | Sort-Object FullName | ForEach-Object { $_.FullName })
+          if ($files.Count -eq 0) {
+            throw "No .hpp/.cpp files found under src/ or tests/."
+          }
+          Write-Host "Checking $($files.Count) C++ files with clang-format..."
+          & clang-format --dry-run --Werror @files
+          if ($LASTEXITCODE -ne 0) {
+            throw "clang-format check failed with exit code $LASTEXITCODE."
+          }
 
-      - name: Validate VERSION matches semver
-        shell: bash
+      - name: Validate VERSION, prompts, and CHANGELOG
+        shell: pwsh
         run: |
-          set -euo pipefail
-          VERSION="$(tr -d '\r\n' < VERSION)"
-          echo "Detected VERSION: ${VERSION}"
-          if ! [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "VERSION must match strict semver (MAJOR.MINOR.PATCH), got: ${VERSION}"
-            exit 1
-          fi
+          $ErrorActionPreference = "Stop"
+          $version = (Get-Content -Raw "VERSION").Trim()
+          Write-Host "Detected VERSION: $version"
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "VERSION must match strict semver (MAJOR.MINOR.PATCH), got: '$version'"
+          }
 
-      - name: Verify all 17 prompt files exist
-        shell: bash
-        run: |
-          set -euo pipefail
-          expected=(
-            "prompts/assistant.md"
-            "prompts/attached-files.md"
-            "prompts/clock.md"
-            "prompts/freshness.md"
-            "prompts/ocr.md"
-            "prompts/retrieval-note.md"
-            "prompts/runtime-context.md"
-            "prompts/tool-loop.md"
-            "prompts/web-evidence.md"
-            "prompts/actions/explain-image.md"
-            "prompts/actions/explain-text.md"
-            "prompts/actions/refine.md"
-            "prompts/actions/research.md"
-            "prompts/actions/summarize.md"
-            "prompts/capabilities/search-disabled.md"
-            "prompts/capabilities/search-enabled.md"
+          $expected = @(
+            "prompts/assistant.md",
+            "prompts/attached-files.md",
+            "prompts/clock.md",
+            "prompts/freshness.md",
+            "prompts/ocr.md",
+            "prompts/retrieval-note.md",
+            "prompts/runtime-context.md",
+            "prompts/tool-loop.md",
+            "prompts/web-evidence.md",
+            "prompts/actions/explain-image.md",
+            "prompts/actions/explain-text.md",
+            "prompts/actions/refine.md",
+            "prompts/actions/research.md",
+            "prompts/actions/summarize.md",
+            "prompts/capabilities/search-disabled.md",
+            "prompts/capabilities/search-enabled.md",
             "prompts/capabilities/search-unavailable.md"
           )
-          missing=0
-          for f in "${expected[@]}"; do
-            if [ ! -f "${f}" ]; then
-              echo "Missing prompt file: ${f}"
-              missing=1
-            fi
-          done
-          count="$(find prompts -type f -name '*.md' | wc -l | tr -d ' ')"
-          if [ "${count}" -ne 17 ]; then
-            echo "Expected 17 prompt markdown files under prompts/, found ${count}."
-            missing=1
-          fi
-          exit "${missing}"
+          $missing = @()
+          foreach ($f in $expected) {
+            if (-not (Test-Path $f)) {
+              $missing += $f
+            }
+          }
+          if ($missing.Count -gt 0) {
+            throw "Missing prompt file(s): $($missing -join ', ')"
+          }
+          $actualCount = @(Get-ChildItem -Path prompts -Recurse -File -Filter *.md).Count
+          if ($actualCount -ne 17) {
+            throw "Expected 17 prompt markdown files under prompts/, found $actualCount."
+          }
+
+          $changelog = Get-Content -Raw "CHANGELOG.md"
+          $headingPattern = "(?m)^## v" + [regex]::Escape($version) + "(\s|$)"
+          if ($changelog -notmatch $headingPattern) {
+            throw "CHANGELOG.md does not contain heading '## v$version'."
+          }
 
       - name: Run cppcheck on src/core/
-        run: >-
-          cppcheck
-          --enable=warning,performance,portability
-          --inline-suppr
-          --suppress=missingIncludeSystem
-          --error-exitcode=1
-          -I src
-          --std=c++20
-          src/core/
-
-  core-tests-sanitizers:
-    name: Core Tests (ASan + UBSan)
-    runs-on: ubuntu-latest
-    env:
-      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install build tools
+        shell: pwsh
         run: |
-          sudo apt-get update
-          sudo apt-get install -y cmake ninja-build g++
-
-      - name: Configure linux-core-asan
-        run: cmake --preset linux-core-asan
-
-      - name: Build snippet_core_tests
-        run: cmake --build --preset linux-core-asan --target snippet_core_tests
-
-      - name: Run CTest
-        run: ctest --preset linux-core-asan --output-on-failure
+          $ErrorActionPreference = "Stop"
+          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
+          & cppcheck --enable=warning,performance,portability --inline-suppr --suppress=missingIncludeSystem --error-exitcode=1 -I src --std=c++20 src/core/
+          if ($LASTEXITCODE -ne 0) {
+            throw "cppcheck failed with exit code $LASTEXITCODE."
+          }
 
   build-windows-msvc:
     name: Windows MSVC (${{ matrix.config }})
@@ -198,17 +190,12 @@ jobs:
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
 
-      - name: Configure, build, test, and smoke-test
-        shell: msys2 {0}
+      - name: Run Windows CI script (configure, build, test, smoke-test, package)
+        shell: pwsh
         run: |
-          set -euo pipefail
-          VERSION="$(tr -d '\r\n' < VERSION)"
-          cmake --preset windows-mingw-release
-          cmake --build --preset windows-mingw-release
-          ctest --preset windows-mingw-release --output-on-failure
-          VER_OUT="$(./build/windows-mingw-release/snippet.exe --version | tr -d '\r')"
-          echo "version output: ${VER_OUT}"
-          test "${VER_OUT}" = "Snippet ${VERSION}"
-          SMOKE_OUT="$(./build/windows-mingw-release/snippet.exe --smoke-test | tr -d '\r')"
-          echo "smoke output: ${SMOKE_OUT}"
-          echo "${SMOKE_OUT}" | grep -q "SMOKE_TEST_OK"
+          $ErrorActionPreference = "Stop"
+          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
+          powershell -ExecutionPolicy Bypass -File scripts/ci.ps1 -Preset windows-mingw-release -SkipFormat
+          if ($LASTEXITCODE -ne 0) {
+            throw "scripts/ci.ps1 failed with exit code $LASTEXITCODE."
+          }
