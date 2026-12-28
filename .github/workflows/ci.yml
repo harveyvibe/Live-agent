@@ -1,0 +1,214 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-and-format:
+    name: Lint & Format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install clang-format and cppcheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-format cppcheck
+
+      - name: Check clang-format on src/ and tests/
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -d '' files < <(find src tests -type f \( -name '*.hpp' -o -name '*.cpp' \) -print0 | sort -z)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No .hpp/.cpp files found under src/ or tests/."
+            exit 1
+          fi
+          clang-format --dry-run --Werror "${files[@]}"
+
+      - name: Validate VERSION matches semver
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(tr -d '\r\n' < VERSION)"
+          echo "Detected VERSION: ${VERSION}"
+          if ! [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "VERSION must match strict semver (MAJOR.MINOR.PATCH), got: ${VERSION}"
+            exit 1
+          fi
+
+      - name: Verify all 17 prompt files exist
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=(
+            "prompts/assistant.md"
+            "prompts/attached-files.md"
+            "prompts/clock.md"
+            "prompts/freshness.md"
+            "prompts/ocr.md"
+            "prompts/retrieval-note.md"
+            "prompts/runtime-context.md"
+            "prompts/tool-loop.md"
+            "prompts/web-evidence.md"
+            "prompts/actions/explain-image.md"
+            "prompts/actions/explain-text.md"
+            "prompts/actions/refine.md"
+            "prompts/actions/research.md"
+            "prompts/actions/summarize.md"
+            "prompts/capabilities/search-disabled.md"
+            "prompts/capabilities/search-enabled.md"
+            "prompts/capabilities/search-unavailable.md"
+          )
+          missing=0
+          for f in "${expected[@]}"; do
+            if [ ! -f "${f}" ]; then
+              echo "Missing prompt file: ${f}"
+              missing=1
+            fi
+          done
+          count="$(find prompts -type f -name '*.md' | wc -l | tr -d ' ')"
+          if [ "${count}" -ne 17 ]; then
+            echo "Expected 17 prompt markdown files under prompts/, found ${count}."
+            missing=1
+          fi
+          exit "${missing}"
+
+      - name: Run cppcheck on src/core/
+        run: >-
+          cppcheck
+          --enable=warning,performance,portability
+          --inline-suppr
+          --suppress=missingIncludeSystem
+          --error-exitcode=1
+          -I src
+          --std=c++20
+          src/core/
+
+  core-tests-sanitizers:
+    name: Core Tests (ASan + UBSan)
+    runs-on: ubuntu-latest
+    env:
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++
+
+      - name: Configure linux-core-asan
+        run: cmake --preset linux-core-asan
+
+      - name: Build snippet_core_tests
+        run: cmake --build --preset linux-core-asan --target snippet_core_tests
+
+      - name: Run CTest
+        run: ctest --preset linux-core-asan --output-on-failure
+
+  build-windows-msvc:
+    name: Windows MSVC (${{ matrix.config }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [debug, release]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure windows-msvc-${{ matrix.config }}
+        run: cmake --preset windows-msvc-${{ matrix.config }}
+
+      - name: Build windows-msvc-${{ matrix.config }}
+        run: cmake --build --preset windows-msvc-${{ matrix.config }}
+
+      - name: Run CTest
+        run: ctest --preset windows-msvc-${{ matrix.config }} --output-on-failure
+
+      - name: Run headless smoke checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = (Get-Content -Raw "VERSION").Trim()
+          $exe = Join-Path (Get-Location) "build\windows-msvc-${{ matrix.config }}\snippet.exe"
+
+          function Invoke-HeadlessExe {
+            param([string]$FilePath, [string]$Argument)
+            $outFile = [System.IO.Path]::GetTempFileName()
+            $errFile = [System.IO.Path]::GetTempFileName()
+            try {
+              $proc = Start-Process -FilePath $FilePath -ArgumentList $Argument -NoNewWindow -Wait -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+              $stdout = if (Test-Path $outFile) { (Get-Content -Raw $outFile) } else { "" }
+              $stderr = if (Test-Path $errFile) { (Get-Content -Raw $errFile) } else { "" }
+              if ($proc.ExitCode -ne 0) {
+                throw "$FilePath $Argument exited with code $($proc.ExitCode). Stderr: $stderr"
+              }
+              return [string]$stdout
+            } finally {
+              Remove-Item $outFile, $errFile -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+          $verOut = (Invoke-HeadlessExe -FilePath $exe -Argument "--version").Trim()
+          Write-Host "version output: $verOut"
+          if ($verOut -ne "Snippet $version") {
+            throw "Expected 'Snippet $version', got '$verOut'"
+          }
+
+          $smokeOut = (Invoke-HeadlessExe -FilePath $exe -Argument "--smoke-test").Trim()
+          Write-Host "smoke output: $smokeOut"
+          if ($smokeOut -notmatch "SMOKE_TEST_OK") {
+            throw "Expected output containing SMOKE_TEST_OK, got '$smokeOut'"
+          }
+
+      - name: Upload release binary artifact
+        if: matrix.config == 'release'
+        uses: actions/upload-artifact@v4
+        with:
+          name: snippet-windows-msvc-release
+          path: build/windows-msvc-release/snippet.exe
+          if-no-files-found: error
+
+  build-windows-mingw:
+    name: Windows MinGW UCRT64 (release)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSYS2 UCRT64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+
+      - name: Configure, build, test, and smoke-test
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          VERSION="$(tr -d '\r\n' < VERSION)"
+          cmake --preset windows-mingw-release
+          cmake --build --preset windows-mingw-release
+          ctest --preset windows-mingw-release --output-on-failure
+          VER_OUT="$(./build/windows-mingw-release/snippet.exe --version | tr -d '\r')"
+          echo "version output: ${VER_OUT}"
+          test "${VER_OUT}" = "Snippet ${VERSION}"
+          SMOKE_OUT="$(./build/windows-mingw-release/snippet.exe --smoke-test | tr -d '\r')"
+          echo "smoke output: ${SMOKE_OUT}"
+          echo "${SMOKE_OUT}" | grep -q "SMOKE_TEST_OK"

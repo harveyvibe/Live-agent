@@ -1,0 +1,313 @@
+#include "core/base64.hpp"
+#include "core/settings.hpp"
+
+#include "win32/hotkeys.hpp"
+#include "win32/ollama_provider.hpp"
+#include "win32/screen_capture.hpp"
+#include "win32/selection_capture.hpp"
+#include "win32/selection_replacement.hpp"
+#include "win32/settings_store.hpp"
+#include "win32/win_utils.hpp"
+#include "win32/windows_ocr.hpp"
+#include "win32/winhttp_client.hpp"
+
+#include <atomic>
+#include <cstdint>
+#include <doctest/doctest.h>
+#include <filesystem>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace {
+
+// Minimal local Winsock2 HTTP/1.1 loopback mock server for real WinHTTP integration tests.
+class LoopbackHttpServer {
+public:
+  LoopbackHttpServer() {
+    WSADATA wsa{};
+    WSAStartup(MAKEWORD(2, 2), &wsa);
+
+    listen_sock_ = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    REQUIRE(listen_sock_ != INVALID_SOCKET);
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0; // ephemeral port
+    REQUIRE(bind(listen_sock_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+    REQUIRE(listen(listen_sock_, 8) == 0);
+
+    int addr_len = sizeof(addr);
+    REQUIRE(getsockname(listen_sock_, reinterpret_cast<sockaddr*>(&addr), &addr_len) == 0);
+    port_ = ntohs(addr.sin_port);
+
+    thread_ = std::thread([this]() { serve(); });
+  }
+
+  ~LoopbackHttpServer() {
+    stop_.store(true);
+    if (listen_sock_ != INVALID_SOCKET) {
+      closesocket(listen_sock_);
+      listen_sock_ = INVALID_SOCKET;
+    }
+    if (thread_.joinable()) {
+      thread_.join();
+    }
+  }
+
+  [[nodiscard]] std::string base_url() const { return "http://127.0.0.1:" + std::to_string(port_); }
+
+private:
+  void serve() {
+    while (!stop_.load()) {
+      SOCKET client = accept(listen_sock_, nullptr, nullptr);
+      if (client == INVALID_SOCKET)
+        break;
+
+      std::string req;
+      char buf[4096];
+      const int n = recv(client, buf, sizeof(buf) - 1, 0);
+      if (n <= 0) {
+        closesocket(client);
+        continue;
+      }
+      req.assign(buf, static_cast<std::size_t>(n));
+
+      const std::size_t first_nl = req.find("\r\n");
+      const std::string request_line =
+          (first_nl == std::string::npos) ? req : req.substr(0, first_nl);
+
+      std::string body;
+      std::string content_type = "application/json";
+      if (request_line.find("GET /api/tags ") == 0) {
+        body = R"({"models":[{"name":"llama3.2:latest"},{"name":"qwen2.5:7b"}]})";
+      } else if (request_line.find("POST /api/show ") == 0) {
+        body = R"({"capabilities":["completion","tools","vision"]})";
+      } else if (request_line.find("POST /api/chat ") == 0) {
+        content_type = "application/x-ndjson";
+        body = "{\"message\":{\"content\":\"Hello \"},\"done\":false}\n"
+               "{\"message\":{\"content\":\"WinHTTP!\"},\"done\":false}\n"
+               "{\"message\":{\"content\":\"\"},\"done\":true,\"eval_count\":2,\"eval_duration\":"
+               "500000000}\n";
+      } else if (request_line.find("GET /api/slow ") == 0) {
+        const std::string hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: "
+                                "100\r\nConnection: close\r\n\r\n";
+        send(client, hdr.data(), static_cast<int>(hdr.size()), 0);
+        for (int i = 0; i < 40 && !stop_.load(); ++i) {
+          Sleep(50);
+          send(client, "x", 1, 0);
+        }
+        closesocket(client);
+        continue;
+      } else {
+        const std::string resp =
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        send(client, resp.data(), static_cast<int>(resp.size()), 0);
+        closesocket(client);
+        continue;
+      }
+
+      std::ostringstream resp;
+      resp << "HTTP/1.1 200 OK\r\n"
+           << "Content-Type: " << content_type << "\r\n"
+           << "Content-Length: " << body.size() << "\r\n"
+           << "Connection: close\r\n\r\n"
+           << body;
+      const std::string raw = resp.str();
+      send(client, raw.data(), static_cast<int>(raw.size()), 0);
+      closesocket(client);
+    }
+  }
+
+  SOCKET listen_sock_ = INVALID_SOCKET;
+  std::uint16_t port_ = 0;
+  std::atomic<bool> stop_{false};
+  std::thread thread_;
+};
+
+snippet::win32::BgraImage make_solid_image(std::uint32_t w, std::uint32_t h, std::uint8_t b,
+                                           std::uint8_t g, std::uint8_t r) {
+  snippet::win32::BgraImage img;
+  img.width = w;
+  img.height = h;
+  img.pixels.resize(static_cast<std::size_t>(w) * h * 4);
+  for (std::size_t i = 0; i < img.pixels.size(); i += 4) {
+    img.pixels[i] = b;
+    img.pixels[i + 1] = g;
+    img.pixels[i + 2] = r;
+    img.pixels[i + 3] = 255;
+  }
+  return img;
+}
+
+} // namespace
+
+TEST_CASE("win32 hotkey modifier mapping and shortcut parsing") {
+  auto sc = snippet::core::parse_shortcut("Ctrl+Shift+Space");
+  REQUIRE(sc.is_ok());
+  const UINT mods = snippet::win32::to_win32_modifiers(sc.value().modifiers);
+  CHECK((mods & MOD_CONTROL) != 0);
+  CHECK((mods & MOD_SHIFT) != 0);
+  CHECK((mods & MOD_NOREPEAT) != 0);
+  CHECK(sc.value().vk_code == VK_SPACE);
+
+  auto alt = snippet::core::parse_shortcut("Alt+G");
+  REQUIRE(alt.is_ok());
+  CHECK((snippet::win32::to_win32_modifiers(alt.value().modifiers) & MOD_ALT) != 0);
+  CHECK(alt.value().vk_code == 'G');
+}
+
+TEST_CASE("win32 settings store round-trips atomically in temp dir") {
+  const auto dir = std::filesystem::temp_directory_path() /
+                   (L"snippet-settings-test-" + std::to_wstring(GetCurrentProcessId()));
+  std::filesystem::remove_all(dir);
+  const auto file = dir / L"settings.json";
+
+  auto store_res = snippet::win32::SettingsStore::load_from(file);
+  REQUIRE(store_res.is_ok());
+  auto& store = store_res.value();
+
+  snippet::core::AppConfig cfg;
+  cfg.ollama_base_url = "http://localhost:11434/";
+  cfg.model = "qwen2.5:7b";
+  cfg.thinking = true;
+  cfg.web_search_enabled = false;
+
+  auto saved = store.update(cfg);
+  REQUIRE(saved.is_ok());
+  CHECK(saved.value().config.ollama_base_url == "http://localhost:11434");
+  CHECK(saved.value().config.model == "qwen2.5:7b");
+  CHECK(saved.value().config.thinking == true);
+  CHECK(saved.value().config.web_search_enabled == false);
+
+  auto reloaded = snippet::win32::SettingsStore::load_from(file);
+  REQUIRE(reloaded.is_ok());
+  auto snap = reloaded.value().snapshot();
+  REQUIRE(snap.is_ok());
+  CHECK(snap.value().config.model == "qwen2.5:7b");
+  CHECK(snap.value().config.thinking == true);
+
+  std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("win32 credential key validation rejects invalid inputs") {
+  CHECK(snippet::core::validate_search_api_key("valid-key-123").is_ok());
+  CHECK(snippet::core::validate_search_api_key("has space").is_err());
+  CHECK(snippet::core::validate_search_api_key("line1\nline2").is_err());
+  CHECK(snippet::core::validate_search_api_key(std::string(4097, 'a')).is_err());
+  auto empty = snippet::core::validate_search_api_key("   ");
+  REQUIRE(empty.is_ok());
+  CHECK(!empty.value().has_value());
+}
+
+TEST_CASE("win32 GDI+ resize, PNG encode, and Base64 round-trip") {
+  auto img = make_solid_image(2400, 1200, 200, 100, 50);
+  const auto [sw, sh] = snippet::win32::compute_scaled_dimensions(img.width, img.height, 1920);
+  CHECK(sw == 1920);
+  CHECK(sh == 960);
+
+  auto resized = snippet::win32::resize_bgra(img, 320, 160);
+  REQUIRE(resized.is_ok());
+  CHECK(resized.value().width == 320);
+  CHECK(resized.value().height == 160);
+
+  auto png = snippet::win32::encode_png_bytes(resized.value());
+  REQUIRE(png.is_ok());
+  REQUIRE(png.value().size() > 8);
+  CHECK(png.value()[0] == 0x89);
+  CHECK(png.value()[1] == 'P');
+  CHECK(png.value()[2] == 'N');
+  CHECK(png.value()[3] == 'G');
+
+  const std::string b64 = snippet::core::base64::encode(png.value());
+  auto decoded = snippet::core::base64::decode(b64);
+  REQUIRE(decoded.is_ok());
+  CHECK(decoded.value() == png.value());
+}
+
+TEST_CASE("win32 OCR image preparation geometry matches Snippet limits") {
+  auto tiny = make_solid_image(100, 24, 255, 255, 255);
+  auto tiny_prep = snippet::win32::prepare_ocr_image(tiny, 2048);
+  REQUIRE(tiny_prep.is_ok());
+  CHECK(tiny_prep.value().width == 150);
+  CHECK(tiny_prep.value().height == 80);
+
+  auto large = make_solid_image(3840, 2160, 0, 0, 0);
+  auto large_prep = snippet::win32::prepare_ocr_image(large, 2048);
+  REQUIRE(large_prep.is_ok());
+  CHECK(large_prep.value().width == 2048);
+  CHECK(large_prep.value().height == 1152);
+}
+
+TEST_CASE("win32 selection normalization and replacement validation") {
+  auto [norm, trunc] = snippet::win32::normalize_selection_text("Hello world");
+  CHECK(norm == "Hello world");
+  CHECK(!trunc);
+
+  const std::string huge(20005, 'a');
+  auto [norm_huge, trunc_huge] = snippet::win32::normalize_selection_text(huge);
+  CHECK(norm_huge.size() == snippet::win32::kMaxSelectionChars);
+  CHECK(trunc_huge);
+
+  CHECK(snippet::win32::validate_replacement_text("Valid\nline 2").is_ok());
+  CHECK(snippet::win32::validate_replacement_text("   ").is_err());
+  CHECK(snippet::win32::validate_replacement_text(std::string("bad\0text", 8)).is_err());
+  CHECK(snippet::win32::validate_replacement_text(std::string(32001, 'x')).is_err());
+  CHECK(snippet::win32::to_windows_crlf("a\nb\r\nc\rd") == "a\r\nb\r\nc\r\nd");
+}
+
+TEST_CASE("win32 WinHttpClient and OllamaProvider loopback integration") {
+  REQUIRE(snippet::win32::WinHttpClient::verify_session_available());
+
+  LoopbackHttpServer server;
+  snippet::win32::WinHttpClient http;
+  auto prov_res = snippet::win32::OllamaProvider::create(http, server.base_url());
+  REQUIRE(prov_res.is_ok());
+  auto& provider = prov_res.value();
+
+  auto models = provider.list_models();
+  REQUIRE(models.is_ok());
+  REQUIRE(models.value().size() == 2);
+  CHECK(models.value()[0].name == "llama3.2:latest");
+
+  snippet::core::CancellationToken cancel;
+  auto tools_ok = provider.supports_tools("qwen2.5:7b", cancel);
+  REQUIRE(tools_ok.is_ok());
+  CHECK(tools_ok.value() == true);
+
+  auto vision_ok = provider.supports_vision("qwen2.5:7b", cancel);
+  REQUIRE(vision_ok.is_ok());
+  CHECK(vision_ok.value() == true);
+
+  snippet::core::GenerationRequest req;
+  req.model = "qwen2.5:7b";
+  req.messages.push_back(
+      {snippet::core::ChatRole::User, "hi", std::nullopt, {}, std::nullopt, std::nullopt});
+  std::string streamed;
+  auto reply = provider.stream_chat(req, cancel,
+                                    [&](const snippet::core::GenerationEvent& ev) {
+                                      if (ev.kind == snippet::core::GenerationEventKind::Delta)
+                                        streamed.append(ev.text);
+                                    },
+                                    {});
+  REQUIRE(reply.is_ok());
+  CHECK(streamed == "Hello WinHTTP!");
+  CHECK(reply.value().content == "Hello WinHTTP!");
+
+  // Cancellation aborts an in-flight slow HTTP stream promptly.
+  snippet::core::CancellationToken slow_cancel;
+  std::thread canceller([slow_cancel]() {
+    Sleep(120);
+    slow_cancel.cancel();
+  });
+  snippet::core::HttpRequest slow_req;
+  slow_req.method = "GET";
+  slow_req.url = server.base_url() + "/api/slow";
+  slow_req.timeout_ms = 5000;
+  auto slow_res = http.send_stream(slow_req, slow_cancel, [](std::string_view) { return true; });
+  canceller.join();
+  REQUIRE(slow_res.is_err());
+  CHECK(slow_res.error().kind == snippet::core::HttpError::Kind::Cancelled);
+}

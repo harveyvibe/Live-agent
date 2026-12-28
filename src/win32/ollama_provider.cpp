@@ -1,0 +1,365 @@
+#include "win32/ollama_provider.hpp"
+
+#include "core/utf8.hpp"
+
+namespace snippet::win32 {
+namespace {
+
+core::ProviderError map_http_error(const core::HttpError& err) {
+  if (err.kind == core::HttpError::Kind::Cancelled) {
+    return core::ProviderError::cancelled();
+  }
+  if (err.kind == core::HttpError::Kind::Unavailable) {
+    return core::ProviderError::unavailable(err.message);
+  }
+  return core::ProviderError::request_failed(err.message);
+}
+
+} // namespace
+
+OllamaProvider::OllamaProvider(core::HttpClient& http, std::string base_url,
+                               core::TimingTrace trace)
+    : http_(http), base_url_(std::move(base_url)), trace_(std::move(trace)) {}
+
+core::Result<OllamaProvider, core::ProviderError>
+OllamaProvider::create(core::HttpClient& http, std::string_view base_url, core::TimingTrace trace) {
+  auto norm = core::ollama::normalize_base_url(base_url);
+  if (!norm) {
+    return core::Result<OllamaProvider, core::ProviderError>::err(norm.error());
+  }
+  return core::Result<OllamaProvider, core::ProviderError>::ok(
+      OllamaProvider(http, std::move(norm.value()), std::move(trace)));
+}
+
+std::string OllamaProvider::endpoint(std::string_view path) const {
+  return base_url_ + "/api/" + std::string(path);
+}
+
+core::Result<nlohmann::json, core::ProviderError>
+OllamaProvider::fetch_show_metadata(const std::string& model,
+                                    const core::CancellationToken& cancellation) {
+  core::HttpRequest req;
+  req.method = "POST";
+  req.url = endpoint("show");
+  req.connect_timeout_ms = 2000;
+  req.timeout_ms = 10000;
+  req.body = nlohmann::json{{"model", model}}.dump();
+  req.headers.emplace_back("Content-Type", "application/json");
+
+  auto res = http_.send(req, cancellation);
+  if (!res) {
+    return core::Result<nlohmann::json, core::ProviderError>::err(map_http_error(res.error()));
+  }
+  if (res.value().status_code < 200 || res.value().status_code >= 300) {
+    return core::Result<nlohmann::json, core::ProviderError>::err(
+        core::ollama::map_http_status_error(res.value().status_code, res.value().body));
+  }
+  const auto doc = nlohmann::json::parse(res.value().body, nullptr, false);
+  if (doc.is_discarded() || !doc.is_object()) {
+    return core::Result<nlohmann::json, core::ProviderError>::err(
+        core::ProviderError::invalid_response("Ollama returned unreadable model metadata."));
+  }
+  return core::Result<nlohmann::json, core::ProviderError>::ok(doc);
+}
+
+core::Result<std::vector<core::ModelInfo>, core::ProviderError> OllamaProvider::list_models() {
+  core::HttpRequest req;
+  req.method = "GET";
+  req.url = endpoint("tags");
+  req.connect_timeout_ms = 2000;
+  req.timeout_ms = 5000;
+
+  core::CancellationToken cancel;
+  auto res = http_.send(req, cancel);
+  if (!res) {
+    return core::Result<std::vector<core::ModelInfo>, core::ProviderError>::err(
+        map_http_error(res.error()));
+  }
+  if (res.value().status_code < 200 || res.value().status_code >= 300) {
+    return core::Result<std::vector<core::ModelInfo>, core::ProviderError>::err(
+        core::ollama::map_http_status_error(res.value().status_code, res.value().body));
+  }
+  return core::ollama::parse_tags_response(res.value().body);
+}
+
+core::Result<std::optional<bool>, core::ProviderError>
+OllamaProvider::supports_tools(const std::string& model,
+                               const core::CancellationToken& cancellation) {
+  auto meta = fetch_show_metadata(model, cancellation);
+  if (!meta) {
+    return core::Result<std::optional<bool>, core::ProviderError>::err(meta.error());
+  }
+  return core::Result<std::optional<bool>, core::ProviderError>::ok(
+      core::ollama::detect_tool_support(meta.value()));
+}
+
+core::Result<bool, core::ProviderError>
+OllamaProvider::supports_vision(const std::string& model,
+                                const core::CancellationToken& cancellation) {
+  auto meta = fetch_show_metadata(model, cancellation);
+  if (!meta) {
+    return core::Result<bool, core::ProviderError>::err(meta.error());
+  }
+  return core::Result<bool, core::ProviderError>::ok(
+      core::ollama::detect_vision_support(meta.value()));
+}
+
+core::Result<void, core::ProviderError>
+OllamaProvider::prepare_model(const std::string& model, const core::CancellationToken& cancellation,
+                              const std::function<void(bool)>& on_loading) {
+  if (cancellation.is_cancelled()) {
+    return core::Result<void, core::ProviderError>::err(core::ProviderError::cancelled());
+  }
+
+  // Best-effort check against /api/ps.
+  core::HttpRequest ps_req;
+  ps_req.method = "GET";
+  ps_req.url = endpoint("ps");
+  ps_req.connect_timeout_ms = 1000;
+  ps_req.timeout_ms = 1000;
+  auto ps_res = http_.send(ps_req, cancellation);
+  if (ps_res && ps_res.value().status_code >= 200 && ps_res.value().status_code < 300) {
+    auto running = core::ollama::parse_tags_response(ps_res.value().body);
+    if (running) {
+      const std::string wanted = core::ollama::canonical_model_name(model);
+      for (const auto& entry : running.value()) {
+        if (core::ollama::canonical_model_name(entry.name) == wanted) {
+          return core::Result<void, core::ProviderError>::ok();
+        }
+      }
+    }
+  } else if (!ps_res && ps_res.error().kind == core::HttpError::Kind::Cancelled) {
+    return core::Result<void, core::ProviderError>::err(core::ProviderError::cancelled());
+  } else {
+    return core::Result<void, core::ProviderError>::ok();
+  }
+
+  if (on_loading)
+    on_loading(true);
+  core::HttpRequest load_req;
+  load_req.method = "POST";
+  load_req.url = endpoint("chat");
+  load_req.connect_timeout_ms = 2000;
+  load_req.timeout_ms = 300000;
+  load_req.body = core::ollama::build_preload_request(model).dump();
+  load_req.headers.emplace_back("Content-Type", "application/json");
+  auto load_res = http_.send(load_req, cancellation);
+  if (on_loading)
+    on_loading(false);
+
+  if (!load_res) {
+    return core::Result<void, core::ProviderError>::err(map_http_error(load_res.error()));
+  }
+  if (load_res.value().status_code < 200 || load_res.value().status_code >= 300) {
+    return core::Result<void, core::ProviderError>::err(
+        core::ollama::map_http_status_error(load_res.value().status_code, load_res.value().body));
+  }
+  return core::Result<void, core::ProviderError>::ok();
+}
+
+core::Result<core::ChatMessage, core::ProviderError> OllamaProvider::stream_chat(
+    const core::GenerationRequest& request, const core::CancellationToken& cancellation,
+    const core::GenerationCallback& on_event, const std::vector<nlohmann::json>& tools) {
+  auto span = trace_.span("answer_chat");
+  core::HttpRequest req;
+  req.method = "POST";
+  req.url = endpoint("chat");
+  req.connect_timeout_ms = 2000;
+  req.timeout_ms = 300000;
+  req.max_response_bytes = 32 * 1024 * 1024;
+  req.body = core::ollama::build_chat_request(request, tools).dump();
+  req.headers.emplace_back("Content-Type", "application/json");
+
+  core::ChatMessage result_msg;
+  result_msg.role = core::ChatRole::Assistant;
+  std::string line_buf;
+  std::optional<core::ProviderError> stream_error;
+  std::string raw_err_body;
+  bool saw_done = false;
+  int http_status = 0;
+
+  auto handle_line = [&](std::string_view line) -> bool {
+    const std::string_view trimmed = core::utf8::trim_ascii(line);
+    if (trimmed.empty())
+      return true;
+
+    auto chunk_res = core::ollama::parse_chat_chunk(trimmed);
+    if (!chunk_res) {
+      stream_error = chunk_res.error();
+      return false;
+    }
+    const auto& ch = chunk_res.value();
+    if (ch.error.has_value()) {
+      stream_error = core::ProviderError::request_failed(*ch.error);
+      return false;
+    }
+    if (!ch.thinking_delta.empty()) {
+      if (!result_msg.thinking.has_value())
+        result_msg.thinking = std::string{};
+      result_msg.thinking->append(ch.thinking_delta);
+    }
+    if (!ch.content_delta.empty()) {
+      result_msg.content.append(ch.content_delta);
+      if (on_event) {
+        on_event(core::GenerationEvent{core::GenerationEventKind::Delta, ch.content_delta});
+      }
+    }
+    if (!ch.tool_calls.empty()) {
+      for (const auto& tc : ch.tool_calls) {
+        result_msg.tool_calls.push_back(tc);
+      }
+    }
+    if (ch.done) {
+      saw_done = true;
+      trace_.ollama_metrics("answer", ch.raw);
+      return false;
+    }
+    return true;
+  };
+
+  auto res = http_.send_stream(req, cancellation, [&](std::string_view chunk) -> bool {
+    raw_err_body.append(chunk);
+    if (raw_err_body.size() > 8192)
+      raw_err_body.resize(8192);
+    line_buf.append(chunk);
+    while (true) {
+      const std::size_t nl = line_buf.find('\n');
+      if (nl == std::string::npos)
+        break;
+      const std::string line = line_buf.substr(0, nl);
+      line_buf.erase(0, nl + 1);
+      if (!handle_line(line))
+        return false;
+    }
+    return true;
+  });
+
+  if (!res) {
+    return core::Result<core::ChatMessage, core::ProviderError>::err(map_http_error(res.error()));
+  }
+  http_status = res.value().status_code;
+  if (http_status < 200 || http_status >= 300) {
+    return core::Result<core::ChatMessage, core::ProviderError>::err(
+        core::ollama::map_http_status_error(http_status, raw_err_body));
+  }
+  if (!stream_error.has_value() && !saw_done && !core::utf8::trim_ascii(line_buf).empty()) {
+    (void)handle_line(line_buf);
+  }
+  if (stream_error.has_value()) {
+    return core::Result<core::ChatMessage, core::ProviderError>::err(*stream_error);
+  }
+  if (!saw_done) {
+    return core::Result<core::ChatMessage, core::ProviderError>::err(
+        core::ProviderError::invalid_response(
+            "Ollama ended the response before marking it complete."));
+  }
+
+  span.finish();
+  return core::Result<core::ChatMessage, core::ProviderError>::ok(std::move(result_msg));
+}
+
+core::Result<void, core::ProviderError>
+OllamaProvider::stream_ocr(const std::string& model, const std::string& image_base64,
+                           const core::OcrGenerationOptions& options,
+                           const core::CancellationToken& cancellation,
+                           const core::GenerationCallback& on_event) {
+  auto span = trace_.span("ollama_ocr");
+  core::HttpRequest req;
+  req.method = "POST";
+  req.url = endpoint("generate");
+  req.connect_timeout_ms = 2000;
+  req.timeout_ms = 300000;
+  req.max_response_bytes = 16 * 1024 * 1024;
+  req.body = core::ollama::build_generate_ocr_request(model, image_base64, options).dump();
+  req.headers.emplace_back("Content-Type", "application/json");
+
+  core::ollama::OcrOutputGuard guard;
+  std::string line_buf;
+  std::string raw_err_body;
+  std::optional<core::ProviderError> stream_error;
+  bool saw_done = false;
+  bool emitted = false;
+
+  auto handle_line = [&](std::string_view line) -> bool {
+    const std::string_view trimmed = core::utf8::trim_ascii(line);
+    if (trimmed.empty())
+      return true;
+    auto chunk_res = core::ollama::parse_generate_chunk(trimmed);
+    if (!chunk_res) {
+      stream_error = chunk_res.error();
+      return false;
+    }
+    const auto& ch = chunk_res.value();
+    if (ch.error.has_value()) {
+      if (auto text = guard.finish(); text.has_value()) {
+        if (on_event) {
+          on_event(core::GenerationEvent{core::GenerationEventKind::Delta, *text});
+        }
+        emitted = true;
+        saw_done = true;
+        return false;
+      }
+      stream_error = core::ProviderError::request_failed(*ch.error);
+      return false;
+    }
+    if (!ch.response_delta.empty()) {
+      if (auto early = guard.push(ch.response_delta); early.has_value()) {
+        if (on_event) {
+          on_event(core::GenerationEvent{core::GenerationEventKind::Delta, *early});
+        }
+        emitted = true;
+        saw_done = true;
+        return false;
+      }
+    }
+    if (ch.done) {
+      saw_done = true;
+      trace_.ollama_metrics("ocr", ch.raw);
+      if (auto final_text = guard.finish(); final_text.has_value() && on_event) {
+        on_event(core::GenerationEvent{core::GenerationEventKind::Delta, *final_text});
+        emitted = true;
+      }
+      return false;
+    }
+    return true;
+  };
+
+  auto res = http_.send_stream(req, cancellation, [&](std::string_view chunk) -> bool {
+    raw_err_body.append(chunk);
+    if (raw_err_body.size() > 8192)
+      raw_err_body.resize(8192);
+    line_buf.append(chunk);
+    while (true) {
+      const std::size_t nl = line_buf.find('\n');
+      if (nl == std::string::npos)
+        break;
+      const std::string line = line_buf.substr(0, nl);
+      line_buf.erase(0, nl + 1);
+      if (!handle_line(line))
+        return false;
+    }
+    return true;
+  });
+
+  if (!res) {
+    return core::Result<void, core::ProviderError>::err(map_http_error(res.error()));
+  }
+  if (res.value().status_code < 200 || res.value().status_code >= 300) {
+    return core::Result<void, core::ProviderError>::err(
+        core::ollama::map_http_status_error(res.value().status_code, raw_err_body));
+  }
+  if (!stream_error.has_value() && !saw_done && !core::utf8::trim_ascii(line_buf).empty()) {
+    (void)handle_line(line_buf);
+  }
+  if (stream_error.has_value()) {
+    return core::Result<void, core::ProviderError>::err(*stream_error);
+  }
+  if (!saw_done && !emitted) {
+    return core::Result<void, core::ProviderError>::err(core::ProviderError::invalid_response(
+        "Ollama ended the OCR response before marking it complete."));
+  }
+  span.finish();
+  return core::Result<void, core::ProviderError>::ok();
+}
+
+} // namespace snippet::win32

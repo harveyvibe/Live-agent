@@ -1,0 +1,190 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build, Package & Release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate VERSION, tag, and CHANGELOG
+        id: meta
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = (Get-Content -Raw "VERSION").Trim()
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "VERSION must match MAJOR.MINOR.PATCH, got: '$version'"
+          }
+
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $expectedTag = "v$version"
+            if ($env:GITHUB_REF_NAME -ne $expectedTag) {
+              throw "Tag '$($env:GITHUB_REF_NAME)' does not match VERSION '$expectedTag'."
+            }
+          }
+
+          $changelog = Get-Content -Raw "CHANGELOG.md"
+          $headingPattern = "(?m)^## v" + [regex]::Escape($version) + "(\s|$)"
+          if ($changelog -notmatch $headingPattern) {
+            throw "CHANGELOG.md does not contain heading '## v$version'."
+          }
+
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "Validated release version: $version"
+
+      - name: Setup MSVC developer environment
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Configure and build windows-msvc-release
+        run: |
+          cmake --preset windows-msvc-release
+          cmake --build --preset windows-msvc-release
+
+      - name: Run CTest
+        run: ctest --preset windows-msvc-release --output-on-failure
+
+      - name: Run headless smoke checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "${{ steps.meta.outputs.version }}"
+          $exe = Join-Path (Get-Location) "build\windows-msvc-release\snippet.exe"
+
+          function Invoke-HeadlessExe {
+            param([string]$FilePath, [string]$Argument)
+            $outFile = [System.IO.Path]::GetTempFileName()
+            $errFile = [System.IO.Path]::GetTempFileName()
+            try {
+              $proc = Start-Process -FilePath $FilePath -ArgumentList $Argument -NoNewWindow -Wait -PassThru -RedirectStandardOutput $outFile -RedirectStandardError $errFile
+              $stdout = if (Test-Path $outFile) { (Get-Content -Raw $outFile) } else { "" }
+              $stderr = if (Test-Path $errFile) { (Get-Content -Raw $errFile) } else { "" }
+              if ($proc.ExitCode -ne 0) {
+                throw "$FilePath $Argument exited with code $($proc.ExitCode). Stderr: $stderr"
+              }
+              return [string]$stdout
+            } finally {
+              Remove-Item $outFile, $errFile -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+          $verOut = (Invoke-HeadlessExe -FilePath $exe -Argument "--version").Trim()
+          Write-Host "version output: $verOut"
+          if ($verOut -ne "Snippet $version") {
+            throw "Expected 'Snippet $version', got '$verOut'"
+          }
+
+          $smokeOut = (Invoke-HeadlessExe -FilePath $exe -Argument "--smoke-test").Trim()
+          Write-Host "smoke output: $smokeOut"
+          if ($smokeOut -notmatch "SMOKE_TEST_OK") {
+            throw "Expected output containing SMOKE_TEST_OK, got '$smokeOut'"
+          }
+
+      - name: Package portable ZIP archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "${{ steps.meta.outputs.version }}"
+          $distDir = Join-Path (Get-Location) "dist"
+          $stageDir = Join-Path $distDir "portable-stage"
+          $zipPath = Join-Path $distDir "Snippet-v$version-win64-portable.zip"
+
+          if (Test-Path $stageDir) {
+            Remove-Item $stageDir -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+
+          Copy-Item "build\windows-msvc-release\snippet.exe" -Destination $stageDir
+          Copy-Item "README.md" -Destination $stageDir
+          Copy-Item "LICENSE" -Destination $stageDir
+          Copy-Item "CHANGELOG.md" -Destination $stageDir
+
+          if (Test-Path $zipPath) {
+            Remove-Item $zipPath -Force
+          }
+          Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -Force
+          Remove-Item $stageDir -Recurse -Force
+          Write-Host "Created $zipPath"
+
+      - name: Ensure NSIS is available
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (Get-Command makensis -ErrorAction SilentlyContinue) {
+            exit 0
+          }
+          $nsisDir = "C:\Program Files (x86)\NSIS"
+          if (Test-Path (Join-Path $nsisDir "makensis.exe")) {
+            $nsisDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            exit 0
+          }
+          choco install nsis -y --no-progress
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to install NSIS."
+          }
+          if (Test-Path (Join-Path $nsisDir "makensis.exe")) {
+            $nsisDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Build NSIS setup installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "${{ steps.meta.outputs.version }}"
+          makensis /NOCD "/DAPP_VERSION=$version" "/DEXE_PATH=build/windows-msvc-release/snippet.exe" "/DOUT_FILE=dist/Snippet-v$version-win64-setup.exe" packaging/installer.nsi
+          if ($LASTEXITCODE -ne 0) {
+            throw "makensis failed with exit code $LASTEXITCODE."
+          }
+
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "${{ steps.meta.outputs.version }}"
+          $distDir = Join-Path (Get-Location) "dist"
+          $artifacts = @(
+            "Snippet-v$version-win64-portable.zip",
+            "Snippet-v$version-win64-setup.exe"
+          )
+          $lines = foreach ($name in $artifacts) {
+            $full = Join-Path $distDir $name
+            if (-not (Test-Path $full)) {
+              throw "Missing release artifact: $full"
+            }
+            $hash = (Get-FileHash -Path $full -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $name"
+          }
+          $sumsPath = Join-Path $distDir "SHA256SUMS.txt"
+          $content = ($lines -join "`n") + "`n"
+          [System.IO.File]::WriteAllText($sumsPath, $content, [System.Text.UTF8Encoding]::new($false))
+          Write-Host "Wrote $sumsPath"
+          Write-Host $content
+
+      - name: Upload dist artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: snippet-release-v${{ steps.meta.outputs.version }}
+          path: |
+            dist/Snippet-v${{ steps.meta.outputs.version }}-win64-portable.zip
+            dist/Snippet-v${{ steps.meta.outputs.version }}-win64-setup.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/Snippet-v${{ steps.meta.outputs.version }}-win64-portable.zip
+            dist/Snippet-v${{ steps.meta.outputs.version }}-win64-setup.exe
+            dist/SHA256SUMS.txt

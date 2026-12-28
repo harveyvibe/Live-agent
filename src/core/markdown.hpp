@@ -1,0 +1,40 @@
+#pragma once
+
+#include "core/conversation.hpp"
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace snippet::core {
+
+enum class InlineStyle { Plain, Bold, Italic, Code, Link, Citation };
+
+struct InlineSpan {
+  InlineStyle style = InlineStyle::Plain;
+  std::string text;
+  std::string url; // populated for Link and resolved Citation
+};
+
+enum class BlockKind { Paragraph, Heading, CodeBlock, ListItem, BlockQuote };
+
+struct MarkdownBlock {
+  BlockKind kind = BlockKind::Paragraph;
+  int heading_level = 0; // 1..6 when kind == Heading
+  std::string language;  // when kind == CodeBlock
+  std::string raw_code;  // when kind == CodeBlock
+  std::vector<InlineSpan> spans;
+};
+
+struct MarkdownDocument {
+  std::vector<MarkdownBlock> blocks;
+};
+
+[[nodiscard]] MarkdownDocument parse_markdown(std::string_view input,
+                                              const std::vector<Source>& sources = {});
+
+// Formats response text for clipboard copy, appending source URLs when present.
+[[nodiscard]] std::string format_reply_for_copy(std::string_view markdown,
+                                                const std::vector<Source>& sources = {});
+
+} // namespace snippet::core
