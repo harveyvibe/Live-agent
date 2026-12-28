@@ -6,6 +6,7 @@
 #include <cstring>
 #include <richedit.h>
 #include <shellapi.h>
+#include <string_view>
 
 #ifndef MSFTEDIT_CLASS
 #define MSFTEDIT_CLASS L"RICHEDIT50W"
@@ -13,6 +14,14 @@
 
 namespace snippet::ui {
 namespace {
+
+template <std::size_t N> void copy_wide_trunc(wchar_t (&dst)[N], std::wstring_view src) {
+  const std::size_t n = std::min(src.size(), N - 1);
+  if (n > 0) {
+    std::memcpy(dst, src.data(), n * sizeof(wchar_t));
+  }
+  dst[n] = L'\0';
+}
 
 HMODULE ensure_msftedit() {
   static HMODULE mod = LoadLibraryW(L"Msftedit.dll");
@@ -64,7 +73,7 @@ void RichMarkdownView::apply_theme(const ResolvedTheme& theme) {
   cf.dwMask = CFM_COLOR | CFM_FACE | CFM_SIZE;
   cf.crTextColor = theme.foreground;
   cf.yHeight = px_to_twips(theme.response_font_px);
-  std::wcsncpy(cf.szFaceName, theme.response_font_name.c_str(), LF_FACESIZE - 1);
+  copy_wide_trunc(cf.szFaceName, theme.response_font_name);
   SendMessageW(hwnd_, EM_SETCHARFORMAT, SCF_DEFAULT, reinterpret_cast<LPARAM>(&cf));
 }
 
@@ -93,7 +102,7 @@ void RichMarkdownView::append_formatted(std::wstring_view text, COLORREF color, 
     cf.dwMask |= CFM_BACKCOLOR;
     cf.crBackColor = bg_color;
   }
-  std::wcsncpy(cf.szFaceName, font_face.c_str(), LF_FACESIZE - 1);
+  copy_wide_trunc(cf.szFaceName, font_face);
 
   SendMessageW(hwnd_, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&cf));
   std::wstring owned(text);

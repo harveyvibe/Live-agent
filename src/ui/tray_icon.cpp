@@ -1,8 +1,21 @@
 #include "ui/tray_icon.hpp"
 
-#include <cwchar>
+#include <algorithm>
+#include <cstring>
+#include <string_view>
 
 namespace snippet::ui {
+namespace {
+
+template <std::size_t N> void copy_wide_trunc(wchar_t (&dst)[N], std::wstring_view src) {
+  const std::size_t n = std::min(src.size(), N - 1);
+  if (n > 0) {
+    std::memcpy(dst, src.data(), n * sizeof(wchar_t));
+  }
+  dst[n] = L'\0';
+}
+
+} // namespace
 
 TrayIcon::~TrayIcon() {
   destroy();
@@ -17,7 +30,7 @@ bool TrayIcon::create(HWND owner_hwnd, HICON icon) {
   nid_.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
   nid_.uCallbackMessage = kTrayCallbackMessage;
   nid_.hIcon = icon;
-  std::wcsncpy(nid_.szTip, L"Snippet — Local AI Assistant", 127);
+  copy_wide_trunc(nid_.szTip, L"Snippet — Local AI Assistant");
 
   created_ = Shell_NotifyIconW(NIM_ADD, &nid_) != FALSE;
   return created_;

@@ -88,13 +88,16 @@ function Invoke-HeadlessExe {
 Push-Location $repoRoot
 try {
   if ($Preset.StartsWith("windows-mingw", [System.StringComparison]::OrdinalIgnoreCase)) {
-    $ucrtBin = "C:\msys64\ucrt64\bin"
-    if (Test-Path $ucrtBin) {
-      $pathEntries = $env:PATH -split ";"
-      if ($pathEntries.Length -eq 0 -or $pathEntries[0] -ine $ucrtBin) {
+    $existingGxx = Get-Command g++ -ErrorAction SilentlyContinue
+    $usingUcrt64 = ($null -ne $existingGxx) -and ($existingGxx.Source -match '\\ucrt64\\bin\\')
+    if (-not $usingUcrt64) {
+      $ucrtBin = "C:\msys64\ucrt64\bin"
+      if (Test-Path $ucrtBin) {
         $env:PATH = "$ucrtBin;$env:PATH"
+        Write-Host "Prepended $ucrtBin to PATH for preset '$Preset'." -ForegroundColor DarkGray
       }
-      Write-Host "Prepended $ucrtBin to PATH for preset '$Preset'." -ForegroundColor DarkGray
+    } else {
+      Write-Host "Using existing UCRT64 toolchain: $($existingGxx.Source)" -ForegroundColor DarkGray
     }
   }
 

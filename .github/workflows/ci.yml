@@ -26,6 +26,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Setup MSYS2 UCRT64 lint tools
+        id: msys2
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -38,7 +39,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
+          $ucrtBin = Join-Path "${{ steps.msys2.outputs.msys2-location }}" "ucrt64\bin"
+          if (-not (Test-Path $ucrtBin)) {
+            throw "MSYS2 UCRT64 bin directory not found: $ucrtBin"
+          }
+          $env:PATH = "$ucrtBin;$env:PATH"
+          Write-Host "Using clang-format: $((Get-Command clang-format).Source)"
           $files = @(Get-ChildItem -Path src, tests -Recurse -File -Include *.hpp, *.cpp | Sort-Object FullName | ForEach-Object { $_.FullName })
           if ($files.Count -eq 0) {
             throw "No .hpp/.cpp files found under src/ or tests/."
@@ -102,7 +108,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
+          $ucrtBin = Join-Path "${{ steps.msys2.outputs.msys2-location }}" "ucrt64\bin"
+          if (-not (Test-Path $ucrtBin)) {
+            throw "MSYS2 UCRT64 bin directory not found: $ucrtBin"
+          }
+          $env:PATH = "$ucrtBin;$env:PATH"
+          Write-Host "Using cppcheck: $((Get-Command cppcheck).Source)"
           & cppcheck --enable=warning,performance,portability --inline-suppr --suppress=missingIncludeSystem --error-exitcode=1 -I src --std=c++20 src/core/
           if ($LASTEXITCODE -ne 0) {
             throw "cppcheck failed with exit code $LASTEXITCODE."
@@ -181,6 +192,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Setup MSYS2 UCRT64
+        id: msys2
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -194,7 +206,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
+          $ucrtBin = Join-Path "${{ steps.msys2.outputs.msys2-location }}" "ucrt64\bin"
+          if (-not (Test-Path $ucrtBin)) {
+            throw "MSYS2 UCRT64 bin directory not found: $ucrtBin"
+          }
+          $env:PATH = "$ucrtBin;$env:PATH"
+          Write-Host "Using g++: $((Get-Command g++).Source)"
           powershell -ExecutionPolicy Bypass -File scripts/ci.ps1 -Preset windows-mingw-release -SkipFormat
           if ($LASTEXITCODE -ne 0) {
             throw "scripts/ci.ps1 failed with exit code $LASTEXITCODE."

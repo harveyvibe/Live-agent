@@ -179,6 +179,7 @@ if(SNIPPET_BUILD_TESTS)
     tests/test_popup_position_markdown.cpp
   )
   target_link_libraries(snippet_core_tests PRIVATE snippet_core)
+  target_compile_definitions(snippet_core_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
   snippet_set_warnings(snippet_core_tests)
   add_test(NAME snippet_core_tests COMMAND snippet_core_tests)
 
@@ -188,6 +189,7 @@ if(SNIPPET_BUILD_TESTS)
       tests/test_win32_smoke.cpp
     )
     target_link_libraries(snippet_win32_tests PRIVATE snippet_win32)
+    target_compile_definitions(snippet_win32_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
     snippet_set_warnings(snippet_win32_tests)
     if(MINGW)
       target_link_options(snippet_win32_tests PRIVATE
