@@ -1,6 +1,6 @@
 # Architecture
 
-Snippet is a native C++20 Windows rewrite of [zavayu/snippet](https://github.com/zavayu/snippet). It removes Node.js, WebView2, and Rust runtime dependencies in favor of a three-layer architecture backed by CMake, CTest (`doctest`), and native Win32 APIs.
+TempLLM is a native C++20 Windows rewrite of [zavayu/snippet](https://github.com/zavayu/snippet). It removes Node.js, WebView2, and Rust runtime dependencies in favor of a three-layer architecture backed by CMake, CTest (`doctest`), and native Win32 APIs.
 
 ---
 
@@ -8,7 +8,7 @@ Snippet is a native C++20 Windows rewrite of [zavayu/snippet](https://github.com
 
 ```mermaid
 flowchart TD
-  exe["snippet.exe (WIN32 Executable)"]
+  exe["TempLLM.exe (WIN32 Executable)"]
   ui["snippet_ui (src/ui/ + src/main.cpp)"]
   win32["snippet_win32 (Static Library)"]
   core["snippet_core (Static Library)"]
@@ -30,7 +30,7 @@ flowchart TD
   core --> web
 ```
 
-> **Note on CMake targets:** In `CMakeLists.txt`, `snippet_core` and `snippet_win32` are static libraries. The UI layer (`src/ui/*.cpp`, `src/main.cpp`, and `src/resources/snippet.rc`) is compiled directly into the `snippet` (`snippet.exe`) executable target and links against `snippet_win32`, which publicly links `snippet_core`. The build explicitly targets Windows only (`if(NOT WIN32) message(FATAL_ERROR ...)`).
+> **Note on CMake targets:** In `CMakeLists.txt`, `snippet_core` and `snippet_win32` are static libraries. The UI layer (`src/ui/*.cpp`, `src/main.cpp`, and `src/resources/snippet.rc`) is compiled directly into the `snippet` (`TempLLM.exe`) executable target and links against `snippet_win32`, which publicly links `snippet_core`. The build explicitly targets Windows only (`if(NOT WIN32) message(FATAL_ERROR ...)`).
 
 ---
 
@@ -81,7 +81,7 @@ Native Windows adapters implementing `snippet_core` abstractions and OS integrat
 | `windows_ocr.*` | Native Windows OCR engine bridge |
 | `ollama_provider.*` | Concrete `core::LlmProvider` backed by `WinHttpClient` and `ollama_protocol` |
 
-### 3. UI Layer — `snippet_ui` (`src/ui/`, `src/main.cpp`, `src/resources/` -> `snippet.exe`)
+### 3. UI Layer — `snippet_ui` (`src/ui/`, `src/main.cpp`, `src/resources/` -> `TempLLM.exe`)
 
 | Module | Responsibility |
 | --- | --- |
@@ -119,8 +119,8 @@ Native Windows adapters implementing `snippet_core` abstractions and OS integrat
 - `settings.json` writes go to a `.tmp` file, flush, and replace the destination atomically via `MoveFileExW(..., MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.
 
 ### Installer & Privilege Model
-- `packaging/installer.nsi` builds a per-user NSIS Modern UI 2 installer targeting `$LOCALAPPDATA\Snippet` with `RequestExecutionLevel user` (no administrator elevation or UAC prompt).
-- Uninstall cleanly removes installed files, Start Menu and optional Desktop shortcuts, optional `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` entry (`Snippet`), and `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Snippet`.
+- `packaging/installer.nsi` builds a per-user NSIS Modern UI 2 installer targeting `$LOCALAPPDATA\TempLLM` with `RequestExecutionLevel user` (no administrator elevation or UAC prompt).
+- Uninstall cleanly removes installed files, Start Menu and optional Desktop shortcuts, optional `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` entry (`TempLLM`), and `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\TempLLM`.
 
 ---
 
@@ -143,15 +143,15 @@ Native Windows adapters implementing `snippet_core` abstractions and OS integrat
   2. Prompt (17 files), `VERSION` semver, and `CHANGELOG.md` heading verification
   3. `cmake --preset` + `cmake --build --preset`
   4. `ctest --preset --output-on-failure`
-  5. Headless binary smoke checks (`snippet.exe --version`, `snippet.exe --smoke-test`)
-  6. Portable ZIP packaging (`dist/Snippet-v<VERSION>-win64-portable.zip` + `dist/SHA256SUMS.txt`)
+  5. Headless binary smoke checks (`TempLLM.exe --version`, `TempLLM.exe --smoke-test`)
+  6. Portable ZIP packaging (`dist/TempLLM-v<VERSION>-win64-portable.zip` + `dist/SHA256SUMS.txt`)
 - **`scripts/open-pr.ps1`** (PowerShell 5.1+ compatible): Ensures current branch is not `main`/`master` and working tree is clean, runs `scripts\ci.ps1`, pushes the branch to `origin`, and opens a GitHub PR via `gh pr create` using a structured template (unless an open PR already exists).
 
 ### Continuous Integration — `.github/workflows/ci.yml`
 Triggered on pushes to `main`/`master`/`feat/**`/`feature/**`/`fix/**`/`chore/**`/`refactor/**`/`docs/**`, pull requests, and `workflow_dispatch`, with concurrency cancellation for superseded runs on the same head branch (all jobs run on `windows-latest` with `pwsh`):
 
 - **`lint-and-format`** (`windows-latest` + MSYS2 `UCRT64`): `clang-format --dry-run --Werror` on `src/` and `tests/`, `VERSION` semver check, 17 prompt files check, `CHANGELOG.md` heading check, and `cppcheck --enable=warning,performance,portability --inline-suppr --suppress=missingIncludeSystem --error-exitcode=1 -I src --std=c++20 src/core/`.
-- **`build-windows-msvc`** (`windows-latest`, matrix `[debug, release]`): configures, builds, tests, runs `--version` & `--smoke-test`, and uploads the release `snippet.exe` artifact.
+- **`build-windows-msvc`** (`windows-latest`, matrix `[debug, release]`): configures, builds, tests, runs `--version` & `--smoke-test`, and uploads the release `TempLLM.exe` artifact.
 - **`build-windows-mingw`** (`windows-latest`, MSYS2 `UCRT64`): runs `scripts/ci.ps1 -Preset windows-mingw-release -SkipFormat` under `pwsh`.
 
 ### Automated Pull Requests — `.github/workflows/auto-pr.yml`
@@ -165,7 +165,7 @@ Triggered on `v*` tag pushes and `workflow_dispatch` (`permissions: contents: wr
 
 1. Validates `VERSION` is strict semver, confirms `GITHUB_REF_NAME == v<VERSION>` on tag pushes, and verifies `CHANGELOG.md` contains `## v<VERSION>`.
 2. Builds `windows-msvc-release`, runs CTest, and executes `--version` & `--smoke-test`.
-3. Creates `dist/Snippet-v<VERSION>-win64-portable.zip` containing `snippet.exe`, `README.md`, `LICENSE`, and `CHANGELOG.md`.
-4. Builds `dist/Snippet-v<VERSION>-win64-setup.exe` with `makensis` and `packaging/installer.nsi`.
+3. Creates `dist/TempLLM-v<VERSION>-win64-portable.zip` containing `TempLLM.exe`, `README.md`, `LICENSE`, and `CHANGELOG.md`.
+4. Builds `dist/TempLLM-v<VERSION>-win64-setup.exe` with `makensis` and `packaging/installer.nsi`.
 5. Generates `dist/SHA256SUMS.txt` (SHA-256 hex, lowercase, LF).
 6. Uploads workflow artifacts and, on `v*` tag pushes, publishes the GitHub Release via `softprops/action-gh-release@v2` with auto-generated release notes.

@@ -168,7 +168,7 @@ Result<std::vector<ChatMessage>> build_prompt(const PromptRequest& request) {
 
   if (!has_selected && !request.has_image && is_quick_action) {
     return Result<std::vector<ChatMessage>>::err(
-        "Select text or capture a screen before asking Snippet.");
+        "Select text or capture a screen before asking TempLLM.");
   }
 
   if (const auto* custom = std::get_if<IntentCustom>(&request.intent)) {

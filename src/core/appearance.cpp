@@ -176,6 +176,9 @@ Result<Appearance> Appearance::normalized() const {
   if (copy.code_font_size < 10 || copy.code_font_size > 20) {
     return Result<Appearance>::err("Code font size must be 10-20 px.");
   }
+  if (copy.opacity < 40 || copy.opacity > 100) {
+    return Result<Appearance>::err("Window opacity must be 40-100 percent.");
+  }
   if (copy.window_width < 460 || copy.window_width > 1000) {
     return Result<Appearance>::err("Window width must be 460-1000 px.");
   }
@@ -211,6 +214,7 @@ void to_json(nlohmann::json& j, const Appearance& a) {
       {"chatMaxHeight", a.chat_max_height},
       {"settingsMaxHeight", a.settings_max_height},
       {"reduceMotion", to_string(a.reduce_motion)},
+      {"opacity", a.opacity},
   };
 }
 
@@ -260,6 +264,10 @@ void from_json(const nlohmann::json& j, Appearance& a) {
   if (j.contains("settingsMaxHeight") && j.at("settingsMaxHeight").is_number_integer()) {
     const auto v = j.at("settingsMaxHeight").get<std::int64_t>();
     a.settings_max_height = (v >= 0 && v <= 65535) ? static_cast<std::uint16_t>(v) : 0;
+  }
+  if (j.contains("opacity") && j.at("opacity").is_number_integer()) {
+    const auto v = j.at("opacity").get<std::int64_t>();
+    a.opacity = (v >= 0 && v <= 255) ? static_cast<std::uint8_t>(v) : 0;
   }
   if (j.contains("reduceMotion") && j.at("reduceMotion").is_string()) {
     a.reduce_motion = parse_motion(j.at("reduceMotion").get<std::string>());

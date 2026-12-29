@@ -4,7 +4,7 @@
 
 namespace snippet::win32 {
 
-// Manages HKCU\Software\Microsoft\Windows\CurrentVersion\Run value "Snippet".
+// Manages HKCU\Software\Microsoft\Windows\CurrentVersion\Run value "TempLLM".
 [[nodiscard]] bool is_autostart_enabled();
 [[nodiscard]] core::Result<void> set_autostart_enabled(bool enabled);
 

@@ -213,14 +213,14 @@ try {
 
   # Stage 5: Headless binary smoke checks
   Invoke-Stage -Name "5/6 Headless binary smoke checks" -Action {
-    $exePath = Join-Path $repoRoot ("build\" + $Preset + "\snippet.exe")
+    $exePath = Join-Path $repoRoot ("build\" + $Preset + "\TempLLM.exe")
     if (-not (Test-Path $exePath)) {
       throw "Built executable not found: $exePath"
     }
 
     $verOut = (Invoke-HeadlessExe -FilePath $exePath -Argument "--version").Trim()
     Write-Host "version output: $verOut"
-    $expectedVer = "Snippet $($script:appVersion)"
+    $expectedVer = "TempLLM $($script:appVersion)"
     if ($verOut -ne $expectedVer) {
       throw "Expected '$expectedVer', got '$verOut'"
     }
@@ -234,10 +234,10 @@ try {
 
   # Stage 6: Portable ZIP packaging
   Invoke-Stage -Name "6/6 Portable ZIP packaging" -Action {
-    $exePath = Join-Path $repoRoot ("build\" + $Preset + "\snippet.exe")
+    $exePath = Join-Path $repoRoot ("build\" + $Preset + "\TempLLM.exe")
     $distDir = Join-Path $repoRoot "dist"
     $stageDir = Join-Path $distDir "portable-stage"
-    $zipName = "Snippet-v$($script:appVersion)-win64-portable.zip"
+    $zipName = "TempLLM-v$($script:appVersion)-win64-portable.zip"
     $zipPath = Join-Path $distDir $zipName
     $sumsPath = Join-Path $distDir "SHA256SUMS.txt"
 

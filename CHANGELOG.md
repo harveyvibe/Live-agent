@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.8.0
+
+- Renamed the app from Snippet to TempLLM. Settings are copied from `%APPDATA%\com.snippet.app` on first run.
+- Popup reduced to the chat: removed the New, Capture, Settings, close, Explain, Summarize, Refine, Research, Copy, Replace and Retry buttons. `Esc` closes it; hotkeys and the tray menu are unchanged.
+- Popup is translucent (`appearance.opacity`, default 85).
+
 ## v0.7.0
 
 - Complete native C++20 rewrite of [zavayu/snippet](https://github.com/zavayu/snippet) for Windows with zero Node.js, WebView2, or Rust runtime dependencies.

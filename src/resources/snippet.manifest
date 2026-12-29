@@ -3,9 +3,9 @@
   <assemblyIdentity
       version="0.7.0.0"
       processorArchitecture="*"
-      name="com.snippet.app"
+      name="com.templlm.app"
       type="win32"/>
-  <description>Snippet — Local AI for the text on your screen</description>
+  <description>TempLLM — Local AI for the text on your screen</description>
   <dependency>
     <dependentAssembly>
       <assemblyIdentity

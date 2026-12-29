@@ -22,7 +22,7 @@ std::atomic<std::uint64_t> g_next_id{1};
 
 std::string changed_error() {
   return "The original selection changed or is no longer confirmed editable. Select the text and "
-         "open Snippet again, or use Copy.";
+         "open TempLLM again, or use Copy.";
 }
 
 void send_unicode_single_line(std::wstring_view wide) {
@@ -126,7 +126,7 @@ core::Result<void> replace_selection(std::uint64_t id, std::string_view utf8_tex
     std::lock_guard<std::mutex> lock(g_snapshot_mutex);
     if (!g_snapshot.has_value() || g_snapshot->id != id) {
       return core::Result<void>::err(
-          "This selection is no longer available. Select the text and open Snippet again.");
+          "This selection is no longer available. Select the text and open TempLLM again.");
     }
     snap = std::move(*g_snapshot);
     g_snapshot.reset();

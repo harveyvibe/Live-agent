@@ -227,7 +227,7 @@ TEST_CASE("win32 GDI+ resize, PNG encode, and Base64 round-trip") {
   CHECK(decoded.value() == png.value());
 }
 
-TEST_CASE("win32 OCR image preparation geometry matches Snippet limits") {
+TEST_CASE("win32 OCR image preparation geometry matches TempLLM limits") {
   auto tiny = make_solid_image(100, 24, 255, 255, 255);
   auto tiny_prep = snippet::win32::prepare_ocr_image(tiny, 2048);
   REQUIRE(tiny_prep.is_ok());

@@ -12,7 +12,7 @@
 #define SNIPPET_VERSION_MAJOR 0
 #endif
 #ifndef SNIPPET_VERSION_MINOR
-#define SNIPPET_VERSION_MINOR 7
+#define SNIPPET_VERSION_MINOR 8
 #endif
 #ifndef SNIPPET_VERSION_PATCH
 #define SNIPPET_VERSION_PATCH 0
@@ -40,13 +40,13 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName",      "Snippet Contributors\0"
-      VALUE "FileDescription",  "Snippet - Local AI for the text on your screen\0"
+      VALUE "CompanyName",      "TempLLM Contributors\0"
+      VALUE "FileDescription",  "TempLLM - Local AI for the text on your screen\0"
       VALUE "FileVersion",      SNIPPET_RC_VER_TEXT
-      VALUE "InternalName",     "snippet\0"
+      VALUE "InternalName",     "TempLLM\0"
       VALUE "LegalCopyright",   "MIT License\0"
-      VALUE "OriginalFilename", "snippet.exe\0"
-      VALUE "ProductName",      "Snippet\0"
+      VALUE "OriginalFilename", "TempLLM.exe\0"
+      VALUE "ProductName",      "TempLLM\0"
       VALUE "ProductVersion",   SNIPPET_RC_VER_TEXT
     END
   END

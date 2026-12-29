@@ -85,7 +85,7 @@ TEST_CASE("Template normalization converts CRLF and trims trailing newlines only
 }
 
 TEST_CASE("runtime_marker returns exact first line of runtime-context template") {
-  CHECK(runtime_marker() == "Snippet runtime capabilities (trusted application state):");
+  CHECK(runtime_marker() == "TempLLM runtime capabilities (trusted application state):");
   CHECK(text(TemplateId::RuntimeContext).starts_with(runtime_marker()));
 }
 

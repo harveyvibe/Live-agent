@@ -347,7 +347,7 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                             WS_TABSTOP | BS_AUTOCHECKBOX, 0, 28, 180, 420, 24, kThinking);
     SendMessageW(st->thinking, BM_SETCHECK, st->draft.thinking ? BST_CHECKED : BST_UNCHECKED, 0);
 
-    st->autostart = add_ctrl(hwnd, 0, *st, L"BUTTON", L"Launch Snippet when I sign in to Windows",
+    st->autostart = add_ctrl(hwnd, 0, *st, L"BUTTON", L"Launch TempLLM when I sign in to Windows",
                              WS_TABSTOP | BS_AUTOCHECKBOX, 0, 28, 212, 420, 24, kAutostart);
     SendMessageW(st->autostart, BM_SETCHECK,
                  win32::is_autostart_enabled() ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -641,7 +641,7 @@ void show_settings_dialog_modal(
   const int x = (GetSystemMetrics(SM_CXSCREEN) - w) / 2;
   const int y = (GetSystemMetrics(SM_CYSCREEN) - h) / 2;
 
-  HWND hwnd = CreateWindowExW(WS_EX_DLGMODALFRAME, kSettingsClass, L"Snippet Settings",
+  HWND hwnd = CreateWindowExW(WS_EX_DLGMODALFRAME, kSettingsClass, L"TempLLM Settings",
                               WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, w, h, owner, nullptr,
                               GetModuleHandleW(nullptr), &st);
   if (!hwnd)

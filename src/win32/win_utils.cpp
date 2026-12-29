@@ -40,13 +40,13 @@ std::filesystem::path app_config_dir() {
       raw != nullptr) {
     std::filesystem::path dir(raw);
     CoTaskMemFree(raw);
-    return dir / L"com.snippet.app";
+    return dir / L"com.templlm.app";
   }
   if (raw != nullptr)
     CoTaskMemFree(raw);
   const std::string fallback = get_env_utf8("APPDATA");
   if (!fallback.empty()) {
-    return std::filesystem::path(utf8_to_wide(fallback)) / L"com.snippet.app";
+    return std::filesystem::path(utf8_to_wide(fallback)) / L"com.templlm.app";
   }
   return std::filesystem::current_path();
 }

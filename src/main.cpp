@@ -96,7 +96,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
       const std::string arg = snippet::win32::wide_to_utf8(argv[i]);
       if (arg == "--version" || arg == "-v") {
         LocalFree(argv);
-        write_stdout_line("Snippet " SNIPPET_VERSION_STR);
+        write_stdout_line("TempLLM " SNIPPET_VERSION_STR);
         return 0;
       }
       if (arg == "--smoke-test") {

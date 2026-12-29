@@ -143,6 +143,7 @@ if(SNIPPET_BUILD_APP)
     src/resources/snippet.rc
   )
   target_include_directories(snippet PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/resources")
+  set_target_properties(snippet PROPERTIES OUTPUT_NAME TempLLM)
   target_link_libraries(snippet PRIVATE snippet_win32)
   snippet_set_warnings(snippet)
 

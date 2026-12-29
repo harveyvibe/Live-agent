@@ -258,13 +258,6 @@ int SnippetApp::run(HINSTANCE instance) {
   }
 
   PopupWindow::Callbacks cbs;
-  cbs.on_open_settings = [this]() { open_settings(); };
-  cbs.on_recapture = [this]() {
-    if (popup_)
-      ShowWindow(popup_->hwnd(), SW_HIDE);
-    Sleep(80);
-    open_popup_capture(std::nullopt);
-  };
   cbs.on_capture_screen = [this]() { capture_screen_flow(); };
   cbs.on_capture_region = [this]() { capture_region_flow(); };
   cbs.on_attach_window = [this]() { attach_window_flow(); };

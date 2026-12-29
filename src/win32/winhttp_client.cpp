@@ -137,7 +137,7 @@ WinHttpClient::WinHttpClient() : impl_(std::make_unique<Impl>()) {}
 WinHttpClient::~WinHttpClient() = default;
 
 bool WinHttpClient::verify_session_available() {
-  HandleGuard session(WinHttpOpen(L"Snippet/" SNIPPET_VERSION_STR, WINHTTP_ACCESS_TYPE_NO_PROXY,
+  HandleGuard session(WinHttpOpen(L"TempLLM/" SNIPPET_VERSION_STR, WINHTTP_ACCESS_TYPE_NO_PROXY,
                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
   return session.handle != nullptr;
 }

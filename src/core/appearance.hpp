@@ -31,6 +31,7 @@ struct Appearance {
   std::uint16_t window_width = 510;
   std::uint16_t chat_max_height = 900;
   std::uint16_t settings_max_height = 680;
+  std::uint8_t opacity = 85; // popup window, percent
   MotionPreference reduce_motion = MotionPreference::System;
 
   [[nodiscard]] Result<Appearance> normalized() const;

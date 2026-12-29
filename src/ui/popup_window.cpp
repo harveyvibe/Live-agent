@@ -35,20 +35,9 @@ enum PopupMsg : UINT {
 };
 
 enum CtrlId : int {
-  kIdNew = 101,
-  kIdRecapture = 102,
-  kIdSettings = 103,
-  kIdClose = 104,
   kIdClearImg = 105,
-  kIdExplain = 106,
-  kIdSummarize = 107,
-  kIdRefine = 108,
-  kIdResearch = 109,
   kIdResponse = 110,
   kIdSources = 111,
-  kIdCopy = 112,
-  kIdReplace = 113,
-  kIdRetry = 114,
   kIdPlus = 115,
   kIdPrompt = 116,
   kIdSend = 117,
@@ -126,7 +115,7 @@ bool PopupWindow::create(HICON app_icon) {
   const int height = static_cast<int>(
       std::min<int>(470, settings_.config.appearance.chat_max_height) * scale_factor_);
 
-  hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, kPopupClass, L"Snippet",
+  hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, kPopupClass, L"TempLLM",
                           WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN, 100, 100, width, height,
                           nullptr, nullptr, GetModuleHandleW(nullptr), this);
   if (!hwnd_)
@@ -135,6 +124,7 @@ bool PopupWindow::create(HICON app_icon) {
   if (app_icon_) {
     SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(app_icon_));
   }
+  apply_opacity();
   apply_window_dwm_style(hwnd_, theme_.is_dark, true);
   create_controls();
   layout_controls();
@@ -165,22 +155,20 @@ void PopupWindow::apply_settings(const core::SettingsSnapshot& snapshot) {
   const std::string model_txt =
       settings_.effective_model.has_value() ? *settings_.effective_model : "No model";
   set_ctrl_utf8(model_label_, model_txt);
+  apply_opacity();
   response_view_.apply_theme(theme_);
 
   const HFONT ui = theme_.ui_font;
   const HFONT bold = theme_.ui_bold_font;
   SendMessageW(title_label_, WM_SETFONT, reinterpret_cast<WPARAM>(theme_.title_font), TRUE);
   SendMessageW(model_label_, WM_SETFONT, reinterpret_cast<WPARAM>(ui), TRUE);
-  for (HWND h :
-       {btn_new_, btn_recapture_, btn_settings_, btn_close_, context_label_, btn_clear_img_,
-        btn_explain_, btn_summarize_, btn_refine_, btn_research_, status_label_, btn_sources_,
-        btn_copy_, btn_replace_, btn_retry_, btn_plus_, prompt_edit_, btn_send_}) {
+  for (HWND h : {context_label_, btn_clear_img_, status_label_, btn_sources_, btn_plus_,
+                 prompt_edit_, btn_send_}) {
     if (h) {
       SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>((h == btn_send_) ? bold : ui), TRUE);
     }
   }
 
-  ShowWindow(btn_research_, settings_.config.web_search_enabled ? SW_SHOW : SW_HIDE);
   RECT rc{};
   GetWindowRect(hwnd_, &rc);
   const int new_w = static_cast<int>(settings_.config.appearance.window_width * scale_factor_);
@@ -200,7 +188,7 @@ void PopupWindow::create_controls() {
     return h;
   };
 
-  title_label_ = CreateWindowExW(0, L"STATIC", L"Snippet", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE,
+  title_label_ = CreateWindowExW(0, L"STATIC", L"TempLLM", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE,
                                  0, 0, 10, 10, hwnd_, nullptr, inst, nullptr);
   SendMessageW(title_label_, WM_SETFONT, reinterpret_cast<WPARAM>(theme_.title_font), TRUE);
 
@@ -211,35 +199,21 @@ void PopupWindow::create_controls() {
                                  10, hwnd_, nullptr, inst, nullptr);
   SendMessageW(model_label_, WM_SETFONT, reinterpret_cast<WPARAM>(theme_.ui_font), TRUE);
 
-  btn_new_ = btn(L"New", kIdNew);
-  btn_recapture_ = btn(L"Capture", kIdRecapture);
-  btn_settings_ = btn(L"Settings", kIdSettings);
-  btn_close_ = btn(L"×", kIdClose);
-
   context_label_ = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_ENDELLIPSIS, 0, 0,
                                    10, 10, hwnd_, nullptr, inst, nullptr);
   SendMessageW(context_label_, WM_SETFONT, reinterpret_cast<WPARAM>(theme_.ui_font), TRUE);
   btn_clear_img_ = btn(L"× img", kIdClearImg);
 
-  btn_explain_ = btn(L"Explain", kIdExplain);
-  btn_summarize_ = btn(L"Summarize", kIdSummarize);
-  btn_refine_ = btn(L"Refine", kIdRefine);
-  btn_research_ = btn(L"Research", kIdResearch);
-  if (!settings_.config.web_search_enabled)
-    ShowWindow(btn_research_, SW_HIDE);
-
   response_view_.create(hwnd_, kIdResponse, 0, 0, 100, 100);
   response_view_.apply_theme(theme_);
+  SetWindowSubclass(response_view_.hwnd(), escape_subclass_proc, 2,
+                    reinterpret_cast<DWORD_PTR>(this));
 
   status_label_ = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_ENDELLIPSIS, 0, 0,
                                   10, 10, hwnd_, nullptr, inst, nullptr);
   SendMessageW(status_label_, WM_SETFONT, reinterpret_cast<WPARAM>(theme_.ui_font), TRUE);
 
   btn_sources_ = btn(L"Sources (0)", kIdSources);
-  btn_copy_ = btn(L"Copy", kIdCopy);
-  btn_replace_ = btn(L"Replace", kIdReplace);
-  btn_retry_ = btn(L"Retry", kIdRetry);
-
   btn_plus_ = btn(L"+", kIdPlus);
   prompt_edit_ = CreateWindowExW(
       WS_EX_CLIENTEDGE, L"EDIT", L"",
@@ -265,85 +239,52 @@ void PopupWindow::layout_controls() {
 
   int y = pad;
 
-  // Header row
+  // Header row: name and model only.
   const int hdr_h = static_cast<int>(26 * scale_factor_);
-  const int close_w = static_cast<int>(28 * scale_factor_);
-  const int sett_w = static_cast<int>(66 * scale_factor_);
-  const int cap_w = static_cast<int>(62 * scale_factor_);
-  const int new_w = static_cast<int>(44 * scale_factor_);
-  const int title_w = static_cast<int>(68 * scale_factor_);
-
+  const int title_w = static_cast<int>(80 * scale_factor_);
   MoveWindow(title_label_, pad, y, title_w, hdr_h, TRUE);
-  int rx = W - pad - close_w;
-  MoveWindow(btn_close_, rx, y, close_w, hdr_h, TRUE);
-  rx -= gap + sett_w;
-  MoveWindow(btn_settings_, rx, y, sett_w, hdr_h, TRUE);
-  rx -= gap + cap_w;
-  MoveWindow(btn_recapture_, rx, y, cap_w, hdr_h, TRUE);
-  rx -= gap + new_w;
-  MoveWindow(btn_new_, rx, y, new_w, hdr_h, TRUE);
-  MoveWindow(model_label_, pad + title_w + gap, y, std::max(40, rx - (pad + title_w + gap * 2)),
-             hdr_h, TRUE);
+  MoveWindow(model_label_, pad + title_w + gap, y, std::max(40, W - pad * 2 - title_w - gap), hdr_h,
+             TRUE);
   y += hdr_h + gap;
 
-  // Context row
+  // Context row, only while something is attached.
+  const bool has_context = !context_text_.empty();
+  ShowWindow(context_label_, has_context ? SW_SHOW : SW_HIDE);
   const int ctx_h = static_cast<int>(22 * scale_factor_);
   const int clear_img_w = pending_image_.has_value() ? static_cast<int>(52 * scale_factor_) : 0;
-  MoveWindow(context_label_, pad, y,
-             std::max(60, W - pad * 2 - (clear_img_w > 0 ? clear_img_w + gap : 0)), ctx_h, TRUE);
+  if (has_context) {
+    MoveWindow(context_label_, pad, y,
+               std::max(60, W - pad * 2 - (clear_img_w > 0 ? clear_img_w + gap : 0)), ctx_h, TRUE);
+  }
   if (clear_img_w > 0) {
     MoveWindow(btn_clear_img_, W - pad - clear_img_w, y, clear_img_w, ctx_h, TRUE);
     ShowWindow(btn_clear_img_, SW_SHOW);
   } else {
     ShowWindow(btn_clear_img_, SW_HIDE);
   }
-  y += ctx_h + gap;
+  if (has_context)
+    y += ctx_h + gap;
 
-  // Quick action row
-  const int act_h = static_cast<int>(28 * scale_factor_);
-  const int act_count = settings_.config.web_search_enabled ? 4 : 3;
-  const int act_w = std::max(60, (W - pad * 2 - gap * (act_count - 1)) / act_count);
-  int ax = pad;
-  MoveWindow(btn_explain_, ax, y, act_w, act_h, TRUE);
-  ax += act_w + gap;
-  MoveWindow(btn_summarize_, ax, y, act_w, act_h, TRUE);
-  ax += act_w + gap;
-  MoveWindow(btn_refine_, ax, y, act_w, act_h, TRUE);
-  if (settings_.config.web_search_enabled) {
-    ax += act_w + gap;
-    MoveWindow(btn_research_, ax, y, W - pad - ax, act_h, TRUE);
-  }
-  y += act_h + gap;
-
-  // Bottom composer + action bar measurements
+  // Chat, then a status row that exists only while there is something to say.
   const int comp_h = static_cast<int>(56 * scale_factor_);
   const int bar_h = static_cast<int>(26 * scale_factor_);
-  const int bottom_reserved = pad + comp_h + gap + bar_h + gap;
+  const int src_w = last_sources_.empty() ? 0 : static_cast<int>(82 * scale_factor_);
+  const bool has_status = src_w > 0 || GetWindowTextLengthW(status_label_) > 0;
+  const int bottom_reserved = pad + comp_h + gap + (has_status ? bar_h + gap : 0);
   const int resp_h = std::max(80, H - y - bottom_reserved);
 
   response_view_.move(pad, y, W - pad * 2, resp_h);
   y += resp_h + gap;
 
-  // Status + reply action row
-  const int retry_w = static_cast<int>(52 * scale_factor_);
-  const int rep_w = static_cast<int>(64 * scale_factor_);
-  const int copy_w = static_cast<int>(52 * scale_factor_);
-  const int src_w = last_sources_.empty() ? 0 : static_cast<int>(82 * scale_factor_);
-  int bx = W - pad - retry_w;
-  MoveWindow(btn_retry_, bx, y, retry_w, bar_h, TRUE);
-  bx -= gap + rep_w;
-  MoveWindow(btn_replace_, bx, y, rep_w, bar_h, TRUE);
-  bx -= gap + copy_w;
-  MoveWindow(btn_copy_, bx, y, copy_w, bar_h, TRUE);
-  if (src_w > 0) {
-    bx -= gap + src_w;
-    MoveWindow(btn_sources_, bx, y, src_w, bar_h, TRUE);
-    ShowWindow(btn_sources_, SW_SHOW);
-  } else {
-    ShowWindow(btn_sources_, SW_HIDE);
+  ShowWindow(status_label_, has_status ? SW_SHOW : SW_HIDE);
+  ShowWindow(btn_sources_, src_w > 0 ? SW_SHOW : SW_HIDE);
+  if (has_status) {
+    if (src_w > 0)
+      MoveWindow(btn_sources_, W - pad - src_w, y, src_w, bar_h, TRUE);
+    MoveWindow(status_label_, pad, y + 3, std::max(40, W - pad * 2 - (src_w > 0 ? src_w + gap : 0)),
+               bar_h, TRUE);
+    y += bar_h + gap;
   }
-  MoveWindow(status_label_, pad, y + 3, std::max(40, bx - pad - gap), bar_h, TRUE);
-  y += bar_h + gap;
 
   // Composer row
   const int plus_w = static_cast<int>(32 * scale_factor_);
@@ -373,27 +314,27 @@ void PopupWindow::update_context_banner() {
   if (!files.empty()) {
     parts.push_back(std::to_string(files.size()) + " file(s)");
   }
-  std::string banner;
-  if (parts.empty()) {
-    banner = "No context attached — type a prompt or press + to attach.";
-  } else {
-    for (std::size_t i = 0; i < parts.size(); ++i) {
-      if (i > 0)
-        banner.append("  |  ");
-      banner.append(parts[i]);
-    }
+  context_text_.clear();
+  for (std::size_t i = 0; i < parts.size(); ++i) {
+    if (i > 0)
+      context_text_.append("  |  ");
+    context_text_.append(parts[i]);
   }
-  set_ctrl_utf8(context_label_, banner);
+  set_ctrl_utf8(context_label_, context_text_);
   layout_controls();
 }
 
+void PopupWindow::set_status(std::string_view text) {
+  set_ctrl_utf8(status_label_, text);
+  layout_controls();
+}
+
+void PopupWindow::apply_opacity() {
+  const int percent = settings_.config.appearance.opacity;
+  SetLayeredWindowAttributes(hwnd_, 0, static_cast<BYTE>(percent * 255 / 100), LWA_ALPHA);
+}
+
 void PopupWindow::update_action_buttons() {
-  const bool has_reply = !core::utf8::trim_ascii(last_completed_reply_).empty();
-  EnableWindow(btn_copy_, has_reply ? TRUE : FALSE);
-  const bool can_replace =
-      has_reply && !generating_ && selection_.has_value() && selection_->replacement_token != 0;
-  EnableWindow(btn_replace_, can_replace ? TRUE : FALSE);
-  EnableWindow(btn_retry_, (!generating_ && last_intent_.has_value()) ? TRUE : FALSE);
   set_ctrl_utf8(btn_send_, generating_ ? "Stop" : "Send");
   update_sources_button();
 }
@@ -428,14 +369,12 @@ void PopupWindow::start_new_conversation() {
   conversation_.reset(next_conversation_id_++);
   win32::clear_replacement_target();
   current_stream_text_.clear();
-  last_completed_reply_.clear();
-  last_intent_.reset();
   last_sources_.clear();
   pending_image_.reset();
   pending_image_label_.clear();
   has_initial_turn_ = false;
   response_view_.clear();
-  set_ctrl_utf8(status_label_, "");
+  set_status("");
   set_ctrl_utf8(prompt_edit_, "");
   update_context_banner();
   update_action_buttons();
@@ -515,7 +454,7 @@ void PopupWindow::hide_and_cancel() {
 }
 
 void PopupWindow::show_notice(const std::string& message) {
-  set_ctrl_utf8(status_label_, message);
+  set_status(message);
 }
 
 void PopupWindow::cancel_active_turn() {
@@ -587,11 +526,10 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
     return;
   }
 
-  last_intent_ = intent;
   current_stream_text_.clear();
   generating_ = true;
   response_view_.set_plain_status("Preparing request...", theme_.muted_text, theme_);
-  set_ctrl_utf8(status_label_, "Working...");
+  set_status("Working...");
   if (!is_quick_action)
     set_ctrl_utf8(prompt_edit_, "");
 
@@ -744,41 +682,6 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
   });
 }
 
-void PopupWindow::retry_last_turn() {
-  if (last_intent_.has_value()) {
-    submit_prompt(*last_intent_);
-  }
-}
-
-void PopupWindow::copy_current_reply() {
-  if (last_completed_reply_.empty())
-    return;
-  const std::string formatted = core::format_reply_for_copy(last_completed_reply_, last_sources_);
-  if (auto res = win32::write_clipboard_text(formatted)) {
-    set_ctrl_utf8(status_label_, "Copied to clipboard.");
-  } else {
-    set_ctrl_utf8(status_label_, res.error());
-  }
-}
-
-void PopupWindow::replace_with_current_reply() {
-  if (!selection_.has_value() || selection_->replacement_token == 0 ||
-      last_completed_reply_.empty()) {
-    return;
-  }
-  const std::uint64_t tok = selection_->replacement_token;
-  selection_->replacement_token = 0;
-  update_action_buttons();
-
-  auto res = win32::replace_selection(tok, last_completed_reply_);
-  if (!res) {
-    set_ctrl_utf8(status_label_, res.error());
-  } else {
-    set_ctrl_utf8(status_label_, "Selection replaced.");
-    ShowWindow(hwnd_, SW_HIDE);
-  }
-}
-
 void PopupWindow::attach_file_dialog() {
   wchar_t path_buf[MAX_PATH]{};
   OPENFILENAMEW ofn{};
@@ -796,7 +699,7 @@ void PopupWindow::attach_file_dialog() {
   std::filesystem::path fpath(path_buf);
   std::ifstream in(fpath, std::ios::in | std::ios::binary);
   if (!in) {
-    set_ctrl_utf8(status_label_, "Could not open selected file.");
+    set_status("Could not open selected file.");
     return;
   }
   std::ostringstream ss;
@@ -807,9 +710,9 @@ void PopupWindow::attach_file_dialog() {
   auto res =
       conversation_.attachments().add(win32::wide_to_utf8(fpath.filename().wstring()), bytes);
   if (!res) {
-    set_ctrl_utf8(status_label_, res.error());
+    set_status(res.error());
   } else {
-    set_ctrl_utf8(status_label_, "Attached " + win32::wide_to_utf8(fpath.filename().wstring()));
+    set_status("Attached " + win32::wide_to_utf8(fpath.filename().wstring()));
     update_context_banner();
   }
 }
@@ -894,6 +797,15 @@ LRESULT CALLBACK PopupWindow::input_subclass_proc(HWND hwnd, UINT msg, WPARAM wp
   return DefSubclassProc(hwnd, msg, wp, lp);
 }
 
+LRESULT CALLBACK PopupWindow::escape_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                                   UINT_PTR, DWORD_PTR ref_data) {
+  if (msg == WM_KEYDOWN && wp == VK_ESCAPE) {
+    reinterpret_cast<PopupWindow*>(ref_data)->hide_and_cancel();
+    return 0;
+  }
+  return DefSubclassProc(hwnd, msg, wp, lp);
+}
+
 LRESULT CALLBACK PopupWindow::wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   PopupWindow* self = nullptr;
   if (msg == WM_NCCREATE) {
@@ -940,50 +852,10 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
     return 0;
   case WM_COMMAND:
     switch (LOWORD(wp)) {
-    case kIdNew:
-      start_new_conversation();
-      return 0;
-    case kIdRecapture:
-      if (callbacks_.on_recapture)
-        callbacks_.on_recapture();
-      return 0;
-    case kIdSettings:
-      if (callbacks_.on_open_settings)
-        callbacks_.on_open_settings();
-      return 0;
-    case kIdClose:
-      hide_and_cancel();
-      return 0;
     case kIdClearImg:
       pending_image_.reset();
       pending_image_label_.clear();
       update_context_banner();
-      return 0;
-    case kIdExplain:
-      submit_prompt(core::IntentQuickAction{core::QuickAction::Explain});
-      return 0;
-    case kIdSummarize:
-      submit_prompt(core::IntentQuickAction{core::QuickAction::Summarize});
-      return 0;
-    case kIdRefine:
-      submit_prompt(core::IntentQuickAction{core::QuickAction::Refine});
-      return 0;
-    case kIdResearch: {
-      std::string instr = get_edit_utf8(prompt_edit_);
-      if (core::utf8::trim_ascii(instr).empty() && selection_.has_value()) {
-        instr = "Research the selected text and verify key claims.";
-      }
-      submit_prompt(core::IntentResearch{instr});
-      return 0;
-    }
-    case kIdCopy:
-      copy_current_reply();
-      return 0;
-    case kIdReplace:
-      replace_with_current_reply();
-      return 0;
-    case kIdRetry:
-      retry_last_turn();
       return 0;
     case kIdPlus:
       show_plus_menu();
@@ -1020,7 +892,7 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
   case kMsgStatus: {
     std::unique_ptr<StatusPayload> st(reinterpret_cast<StatusPayload*>(lp));
     if (st) {
-      set_ctrl_utf8(status_label_, st->text);
+      set_status(st->text);
       if (st->has_sources) {
         last_sources_ = std::move(st->sources);
         update_sources_button();
@@ -1041,11 +913,11 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
         last_completed_reply_ = done->final_text;
         last_sources_ = std::move(done->sources);
         response_view_.set_markdown(last_completed_reply_, last_sources_, theme_);
-        set_ctrl_utf8(status_label_, "Done.");
+        set_status("");
       } else {
         conversation_.finish(done->identity, std::nullopt);
         response_view_.set_plain_status(done->error_text, theme_.error_text, theme_);
-        set_ctrl_utf8(status_label_, "Stopped or failed.");
+        set_status("Stopped or failed.");
       }
     }
     update_action_buttons();

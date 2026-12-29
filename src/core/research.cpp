@@ -342,7 +342,7 @@ search(HttpClient& http, const std::string& query, const std::optional<std::stri
          {
              {"protocolVersion", "2025-03-26"},
              {"capabilities", nlohmann::json::object()},
-             {"clientInfo", {{"name", "Snippet"}, {"version", SNIPPET_VERSION_STR}}},
+             {"clientInfo", {{"name", "TempLLM"}, {"version", SNIPPET_VERSION_STR}}},
          }},
     };
     auto init_rpc =
@@ -362,7 +362,7 @@ search(HttpClient& http, const std::string& query, const std::optional<std::stri
     const std::array<std::string_view, 3> supported = {"2024-11-05", "2025-03-26", "2025-06-18"};
     if (std::find(supported.begin(), supported.end(), protocol) == supported.end()) {
       return Result<std::vector<Source>, ProviderError>::err(
-          failed("You.com requires an unsupported search protocol. Update Snippet."));
+          failed("You.com requires an unsupported search protocol. Update TempLLM."));
     }
 
     const nlohmann::json notif_body = {
