@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace snippet::core {
+namespace templlm::core {
 
 struct GenerationRequest {
   std::string model;
@@ -97,4 +97,4 @@ public:
              const GenerationCallback& on_event) = 0;
 };
 
-} // namespace snippet::core
+} // namespace templlm::core

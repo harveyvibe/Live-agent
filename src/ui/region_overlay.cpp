@@ -5,10 +5,10 @@
 #include <cstring>
 #include <string>
 
-namespace snippet::ui {
+namespace templlm::ui {
 namespace {
 
-constexpr const wchar_t* kOverlayClass = L"SnippetRegionOverlayClass";
+constexpr const wchar_t* kOverlayClass = L"TempLlmRegionOverlayClass";
 
 struct OverlayState {
   const win32::MonitorSnapshot* snapshot = nullptr;
@@ -248,4 +248,4 @@ select_screen_region_modal(HWND owner, const win32::MonitorSnapshot& snapshot,
   return std::nullopt;
 }
 
-} // namespace snippet::ui
+} // namespace templlm::ui

@@ -11,7 +11,7 @@
 #include <thread>
 #include <uiautomation.h>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 namespace {
 
 // Explicit GUID definitions ensure clean linking under both MinGW-w64 and MSVC.
@@ -559,4 +559,4 @@ core::Result<CapturedSelection> capture_for_action(const CaptureTarget& target) 
                               std::chrono::milliseconds(350));
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

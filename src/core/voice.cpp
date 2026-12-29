@@ -9,7 +9,7 @@
 #include <cmath>
 #include <cstring>
 
-namespace snippet::core {
+namespace templlm::core {
 namespace {
 
 bool is_loopback(std::string_view endpoint) {
@@ -448,6 +448,36 @@ std::string sanitize_for_speech(std::string_view text) {
   while (!out.empty() && out.back() == ' ') {
     out.pop_back();
   }
+
+  // Drop punctuation/symbol-only fragments (e.g. "---", "...", "。") so TTS engines never receive
+  // unpronounceable chunks that produce empty phonemes or HTTP 500 errors.
+  bool has_speakable = false;
+  std::size_t cp_idx = 0;
+  std::uint32_t cp = 0;
+  while (decode_utf8_codepoint(out, cp_idx, cp)) {
+    if (cp < 0x80) {
+      if (std::isalnum(static_cast<unsigned char>(cp))) {
+        has_speakable = true;
+        break;
+      }
+    } else {
+      const bool is_punct_or_symbol =
+          (cp >= 0x2000 && cp <= 0x206F) || // General Punctuation (—, …, quotes)
+          (cp >= 0x2600 && cp <= 0x27BF) || // Misc Symbols & Dingbats
+          (cp >= 0x3000 && cp <= 0x303F) || // CJK Symbols and Punctuation (。, 、, 「」)
+          (cp >= 0xFE00 && cp <= 0xFE0F) || // Variation Selectors
+          (cp >= 0xFF01 && cp <= 0xFF0F) || // Fullwidth ASCII punctuation
+          (cp >= 0xFF1A && cp <= 0xFF20) || (cp >= 0xFF3B && cp <= 0xFF40) ||
+          (cp >= 0xFF5B && cp <= 0xFF65) || (cp >= 0x1F300 && cp <= 0x1FAFF); // Emoji blocks
+      if (!is_punct_or_symbol) {
+        has_speakable = true;
+        break;
+      }
+    }
+  }
+  if (!has_speakable) {
+    return {};
+  }
   return out;
 }
 
@@ -684,4 +714,4 @@ Result<std::vector<std::uint8_t>> synthesize_speech(HttpClient& http, const Voic
 }
 
 } // namespace voice
-} // namespace snippet::core
+} // namespace templlm::core

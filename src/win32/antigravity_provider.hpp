@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 struct AntigravityAccount {
   std::filesystem::path gemini_dir; // empty: the CLI's own signed-in account
@@ -110,4 +110,4 @@ private:
   HANDLE output_ = nullptr;
 };
 
-} // namespace snippet::win32
+} // namespace templlm::win32

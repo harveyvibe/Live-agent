@@ -6,7 +6,7 @@
 
 #include "embedded_prompts.hpp"
 
-namespace snippet::core::templates {
+namespace templlm::core::templates {
 namespace {
 
 constexpr std::array<Template, 18> kCatalog = {{
@@ -112,4 +112,4 @@ Result<std::string, RenderError> render(TemplateId id, std::span<const Binding> 
   return render(get(id), values);
 }
 
-} // namespace snippet::core::templates
+} // namespace templlm::core::templates

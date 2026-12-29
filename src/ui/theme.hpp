@@ -6,7 +6,7 @@
 
 #include <string>
 
-namespace snippet::ui {
+namespace templlm::ui {
 
 struct ResolvedTheme {
   bool is_dark = true;
@@ -71,4 +71,4 @@ struct ResolvedTheme {
 void apply_window_dwm_style(HWND hwnd, bool is_dark, bool rounded = true,
                             COLORREF border_color = CLR_INVALID);
 
-} // namespace snippet::ui
+} // namespace templlm::ui

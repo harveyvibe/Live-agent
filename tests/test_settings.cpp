@@ -4,7 +4,7 @@
 #include <nlohmann/json.hpp>
 #include <string>
 
-using namespace snippet::core;
+using namespace templlm::core;
 
 TEST_CASE("AppConfig and Appearance defaults match specification") {
   const AppConfig cfg;
@@ -221,8 +221,8 @@ TEST_CASE("Legacy JSON fields are ignored and no secrets are serialized") {
   CHECK(roundtrip == loaded);
 }
 
-TEST_CASE("make_settings_snapshot applies SNIPPET_OLLAMA_MODEL override") {
-  CHECK(kModelOverrideEnv == "SNIPPET_OLLAMA_MODEL");
+TEST_CASE("make_settings_snapshot applies TEMPLLM_OLLAMA_MODEL override") {
+  CHECK(kModelOverrideEnv == "TEMPLLM_OLLAMA_MODEL");
 
   AppConfig cfg;
   const auto default_snap = make_settings_snapshot(cfg, "env-model", false);

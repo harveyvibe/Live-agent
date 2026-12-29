@@ -15,7 +15,7 @@
 #include <variant>
 #include <vector>
 
-namespace snippet::core::agent {
+namespace templlm::core::agent {
 
 inline constexpr std::size_t kMaxSearches = 3;
 inline constexpr std::size_t kMaxPageReads = 3;
@@ -82,4 +82,4 @@ run(LlmProvider& provider, GenerationRequest request, const ToolContext& context
     const GenerationCallback& on_event, const ToolExecutor& execute,
     const ProgressCallback& on_progress);
 
-} // namespace snippet::core::agent
+} // namespace templlm::core::agent

@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 enum HotkeyId : int {
   kHotkeyOpenPopup = 1,
@@ -47,4 +47,4 @@ private:
 // Helper to translate platform-independent modifier bits to Win32 RegisterHotKey flags.
 [[nodiscard]] UINT to_win32_modifiers(std::uint32_t core_mods);
 
-} // namespace snippet::win32
+} // namespace templlm::win32

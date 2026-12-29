@@ -12,7 +12,7 @@
 #include <string_view>
 #include <vector>
 
-namespace snippet::core::openai {
+namespace templlm::core::openai {
 
 inline constexpr std::size_t kMaxToolCallsPerResponse = 16;
 
@@ -64,4 +64,4 @@ parse_non_stream_response(std::string_view json_body);
 // Maps HTTP status codes and response bodies into user-friendly ProviderErrors.
 [[nodiscard]] ProviderError map_http_status_error(int status_code, std::string_view body);
 
-} // namespace snippet::core::openai
+} // namespace templlm::core::openai

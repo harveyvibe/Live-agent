@@ -9,7 +9,7 @@
 #include <sstream>
 #include <unordered_map>
 
-namespace snippet::core::webpage {
+namespace templlm::core::webpage {
 namespace {
 
 ProviderError failed(std::string msg) {
@@ -808,4 +808,4 @@ void to_json(nlohmann::json& j, const Webpage& page) {
   };
 }
 
-} // namespace snippet::core::webpage
+} // namespace templlm::core::webpage

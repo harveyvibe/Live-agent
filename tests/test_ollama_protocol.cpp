@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-using namespace snippet::core;
+using namespace templlm::core;
 
 TEST_CASE("canonical_model_name and normalize_base_url") {
   CHECK(ollama::canonical_model_name("llama3") == "llama3:latest");

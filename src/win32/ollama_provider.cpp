@@ -2,7 +2,7 @@
 
 #include "core/utf8.hpp"
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 namespace {
 
 core::ProviderError map_http_error(const core::HttpError& err) {
@@ -362,4 +362,4 @@ OllamaProvider::stream_ocr(const std::string& model, const std::string& image_ba
   return core::Result<void, core::ProviderError>::ok();
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

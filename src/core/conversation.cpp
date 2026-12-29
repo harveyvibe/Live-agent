@@ -2,7 +2,7 @@
 
 #include "core/utf8.hpp"
 
-namespace snippet::core {
+namespace templlm::core {
 
 void Conversation::reset(std::uint64_t conversation_id) {
   conversation_id_ = conversation_id;
@@ -143,4 +143,4 @@ void from_json(const nlohmann::json& j, Source& s) {
   }
 }
 
-} // namespace snippet::core
+} // namespace templlm::core

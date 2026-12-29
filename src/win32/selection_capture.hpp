@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 inline constexpr std::size_t kMaxSelectionChars = 20000;
 
@@ -83,4 +83,4 @@ capture_via_clipboard_copy(const CaptureTarget& target, std::chrono::millisecond
 // Writes UTF-8 text as CF_UNICODETEXT to the Windows clipboard.
 [[nodiscard]] core::Result<void> write_clipboard_text(std::string_view utf8);
 
-} // namespace snippet::win32
+} // namespace templlm::win32

@@ -18,7 +18,7 @@
 #include <mmsystem.h>
 // clang-format on
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 namespace {
 
 constexpr std::size_t kRecordBufferCount = 6;
@@ -816,4 +816,4 @@ core::Result<void> AudioPlayer::play_wav(std::span<const std::uint8_t> wav_bytes
   return Res::ok();
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

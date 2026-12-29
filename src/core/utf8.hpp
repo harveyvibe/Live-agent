@@ -6,7 +6,7 @@
 #include <string>
 #include <string_view>
 
-namespace snippet::core::utf8 {
+namespace templlm::core::utf8 {
 
 // Returns true if bytes form strictly valid UTF-8 (rejects surrogates and overlongs).
 [[nodiscard]] bool is_valid(std::string_view input);
@@ -48,4 +48,4 @@ namespace snippet::core::utf8 {
 // Counts lines matching Rust's str::split_inclusive('\n').count().
 [[nodiscard]] std::size_t count_lines_inclusive(std::string_view input);
 
-} // namespace snippet::core::utf8
+} // namespace templlm::core::utf8

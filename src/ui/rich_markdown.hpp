@@ -16,7 +16,7 @@
 #include <utility>
 #include <vector>
 
-namespace snippet::ui {
+namespace templlm::ui {
 
 // Custom-painted double-buffered GDI/GDI+ Markdown + 2D LaTeX response view.
 // Supports rounded inline code pills, 2D fractions/radicals/scripts/limits/matrices,
@@ -160,4 +160,4 @@ private:
   int thumb_drag_start_scroll_ = 0;
 };
 
-} // namespace snippet::ui
+} // namespace templlm::ui

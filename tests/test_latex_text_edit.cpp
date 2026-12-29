@@ -4,7 +4,7 @@
 #include <doctest/doctest.h>
 #include <string>
 
-using namespace snippet::core;
+using namespace templlm::core;
 
 TEST_CASE("parse_latex parses Greek symbols, fractions, roots, scripts, big ops, and matrices") {
   SUBCASE("Simple equation with superscript") {

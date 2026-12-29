@@ -1,11 +1,11 @@
 #include "win32/single_instance.hpp"
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 namespace {
 
-constexpr const wchar_t* kMutexName = L"Local\\SnippetCppSingleInstanceMutex";
-constexpr const wchar_t* kFocusMessageName = L"SnippetCppFocusExisting";
-constexpr const wchar_t* kHostWindowClass = L"SnippetHostMessageWindow";
+constexpr const wchar_t* kMutexName = L"Local\\TempLlmSingleInstanceMutex";
+constexpr const wchar_t* kFocusMessageName = L"TempLlmFocusExisting";
+constexpr const wchar_t* kHostWindowClass = L"TempLlmHostMessageWindow";
 
 } // namespace
 
@@ -51,4 +51,4 @@ void SingleInstanceGuard::notify_existing() const {
   PostMessageW(HWND_BROADCAST, msg_id, 0, 0);
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

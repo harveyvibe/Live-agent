@@ -17,7 +17,7 @@
 #include <thread>
 #include <vector>
 
-namespace snippet::ui {
+namespace templlm::ui {
 
 enum class VoiceBarState {
   Hidden,
@@ -105,4 +105,4 @@ private:
   std::mutex backend_mutex_;
 };
 
-} // namespace snippet::ui
+} // namespace templlm::ui

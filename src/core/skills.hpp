@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-namespace snippet::core::skills {
+namespace templlm::core::skills {
 
 inline constexpr std::size_t kMaxSkillFileBytes = 24000;
 
@@ -39,4 +39,4 @@ struct SkillSummary {
 [[nodiscard]] bool is_path_within_skills(const std::filesystem::path& skills_root,
                                          const std::filesystem::path& candidate_path);
 
-} // namespace snippet::core::skills
+} // namespace templlm::core::skills

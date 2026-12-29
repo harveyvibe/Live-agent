@@ -1,9 +1,9 @@
 ---
 name: pr-workflow
-description: End-to-end automated Git branch, Windows verification gate, and GitHub Pull Request workflow for Snippet C++20 on Windows (PowerShell 5.1 + gh CLI + scripts/open-pr.ps1). Use whenever finishing code changes, opening a PR, or running parallel isolated tasks.
+description: End-to-end automated Git branch, Windows verification gate, and GitHub Pull Request workflow for TempLLM C++20 on Windows (PowerShell 5.1 + gh CLI + scripts/open-pr.ps1). Use whenever finishing code changes, opening a PR, or running parallel isolated tasks.
 ---
 
-# Automated GitHub PR Workflow (Snippet C++20 — Windows Only)
+# Automated GitHub PR Workflow (TempLLM C++20 — Windows Only)
 
 > **Core rule:** Never commit or push directly to `main` or `master`. Every task follows:
 > **isolated branch/worktree -> `scripts\ci.ps1` green Verification Gate -> atomic commit -> GitHub Pull Request -> Windows CI checks.**
@@ -37,8 +37,8 @@ description: End-to-end automated Git branch, Windows verification gate, and Git
    - `clang-format --dry-run --Werror`
    - `VERSION` / 17 `prompts/*.md` / `CHANGELOG.md` check
    - CMake configure + Ninja build (`-Wall -Wextra -Wpedantic -Werror`)
-   - CTest (`snippet_core_tests` + `snippet_win32_tests`)
-   - Headless smoke checks (`snippet.exe --version`, `snippet.exe --smoke-test`)
+   - CTest (`templlm_core_tests` + `templlm_win32_tests`)
+   - Headless smoke checks (`TempLLM.exe --version`, `TempLLM.exe --smoke-test`)
    - Portable ZIP + `SHA256SUMS.txt` packaging
 2. **Check diff hygiene:**
    - Never stage `build/`, `dist/`, `.env*`, `*.exe`, `*.zip`, `*.pdb`, `*.log`, or `*.tmp`.

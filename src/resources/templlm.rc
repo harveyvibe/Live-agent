@@ -1,0 +1,57 @@
+#include <winver.h>
+#include "resource.h"
+
+#ifndef RT_MANIFEST
+#define RT_MANIFEST 24
+#endif
+#ifndef CREATEPROCESS_MANIFEST_RESOURCE_ID
+#define CREATEPROCESS_MANIFEST_RESOURCE_ID 1
+#endif
+
+#ifndef TEMPLLM_VERSION_MAJOR
+#define TEMPLLM_VERSION_MAJOR 0
+#endif
+#ifndef TEMPLLM_VERSION_MINOR
+#define TEMPLLM_VERSION_MINOR 10
+#endif
+#ifndef TEMPLLM_VERSION_PATCH
+#define TEMPLLM_VERSION_PATCH 0
+#endif
+
+#define TEMPLLM_RC_STR_IMPL(x) #x
+#define TEMPLLM_RC_STR(x) TEMPLLM_RC_STR_IMPL(x)
+#define TEMPLLM_RC_VER_TEXT                                                                        \
+  TEMPLLM_RC_STR(TEMPLLM_VERSION_MAJOR) "." TEMPLLM_RC_STR(TEMPLLM_VERSION_MINOR) "." TEMPLLM_RC_STR( \
+      TEMPLLM_VERSION_PATCH) "\0"
+
+IDI_APP_ICON ICON "templlm.ico"
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "templlm.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+  FILEVERSION    TEMPLLM_VERSION_MAJOR,TEMPLLM_VERSION_MINOR,TEMPLLM_VERSION_PATCH,0
+  PRODUCTVERSION TEMPLLM_VERSION_MAJOR,TEMPLLM_VERSION_MINOR,TEMPLLM_VERSION_PATCH,0
+  FILEFLAGSMASK  VS_FFI_FILEFLAGSMASK
+  FILEFLAGS      0x0L
+  FILEOS         VOS_NT_WINDOWS32
+  FILETYPE       VFT_APP
+  FILESUBTYPE    VFT2_UNKNOWN
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName",      "TempLLM Contributors\0"
+      VALUE "FileDescription",  "TempLLM - Local AI for the text on your screen\0"
+      VALUE "FileVersion",      TEMPLLM_RC_VER_TEXT
+      VALUE "InternalName",     "TempLLM\0"
+      VALUE "LegalCopyright",   "MIT License\0"
+      VALUE "OriginalFilename", "TempLLM.exe\0"
+      VALUE "ProductName",      "TempLLM\0"
+      VALUE "ProductVersion",   TEMPLLM_RC_VER_TEXT
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 1200
+  END
+END

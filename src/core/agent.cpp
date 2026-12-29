@@ -9,7 +9,7 @@
 #include <chrono>
 #include <unordered_set>
 
-namespace snippet::core::agent {
+namespace templlm::core::agent {
 namespace {
 
 ProviderError failure(std::string msg) {
@@ -524,4 +524,4 @@ run(LlmProvider& provider, GenerationRequest request, const ToolContext& context
       failure("The model exceeded the maximum number of tool steps (12)."));
 }
 
-} // namespace snippet::core::agent
+} // namespace templlm::core::agent

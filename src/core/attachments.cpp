@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <array>
 
-namespace snippet::core {
+namespace templlm::core {
 namespace {
 
 constexpr std::array<std::string_view, 48> kAllowedExtensions = {
@@ -226,4 +226,4 @@ void to_json(nlohmann::json& j, const FileExcerpt& excerpt) {
   };
 }
 
-} // namespace snippet::core
+} // namespace templlm::core

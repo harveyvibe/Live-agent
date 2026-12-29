@@ -6,7 +6,7 @@
 #include <charconv>
 #include <unordered_set>
 
-namespace snippet::core {
+namespace templlm::core {
 namespace {
 
 std::optional<std::uint32_t> parse_key_vk(std::string_view key) {
@@ -460,4 +460,4 @@ void from_json(const nlohmann::json& j, AppConfig& c) {
   // Legacy fields (visionEnabled, readRegion, readScreen) and secrets (apiKey) are ignored.
 }
 
-} // namespace snippet::core
+} // namespace templlm::core

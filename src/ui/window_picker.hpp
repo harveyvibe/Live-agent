@@ -6,10 +6,10 @@
 
 #include <optional>
 
-namespace snippet::ui {
+namespace templlm::ui {
 
 // Shows a searchable modal window picker dialog and returns the selected window, if any.
 [[nodiscard]] std::optional<win32::WindowChoice>
 show_window_picker_modal(HWND owner, const ResolvedTheme& theme);
 
-} // namespace snippet::ui
+} // namespace templlm::ui

@@ -13,7 +13,7 @@
 #include <mutex>
 #include <vector>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 namespace {
 
 struct TempFileGuard {
@@ -32,7 +32,7 @@ std::filesystem::path make_temp_png_path() {
   const DWORD pid = GetCurrentProcessId();
   const ULONGLONG tick = GetTickCount64();
   return std::filesystem::path(dir) /
-         (L"snippet-ocr-" + std::to_wstring(pid) + L"-" + std::to_wstring(tick) + L".png");
+         (L"templlm-ocr-" + std::to_wstring(pid) + L"-" + std::to_wstring(tick) + L".png");
 }
 
 } // namespace
@@ -273,4 +273,4 @@ recognize_windows_ocr(const BgraImage& image, const core::CancellationToken& can
       std::string(core::utf8::trim_ascii(core::utf8::normalize_lf(out_text))));
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

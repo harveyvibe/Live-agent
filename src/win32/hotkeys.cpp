@@ -8,7 +8,7 @@
 #define MOD_NOREPEAT 0x4000
 #endif
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 UINT to_win32_modifiers(std::uint32_t core_mods) {
   UINT out = MOD_NOREPEAT;
@@ -79,4 +79,4 @@ core::Result<std::vector<std::string>> HotkeyManager::apply(HWND target_window,
   return core::Result<std::vector<std::string>>::ok(std::move(warnings));
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

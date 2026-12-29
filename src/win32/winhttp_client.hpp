@@ -4,7 +4,7 @@
 
 #include <memory>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 // Concrete WinHTTP implementation of core::HttpClient with cancellation,
 // streaming callbacks, optional redirect/proxy disabling, and Winsock2 DNS lookup.
@@ -34,4 +34,4 @@ private:
   std::unique_ptr<Impl> impl_;
 };
 
-} // namespace snippet::win32
+} // namespace templlm::win32

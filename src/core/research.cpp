@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <array>
 
-namespace snippet::core::research {
+namespace templlm::core::research {
 namespace {
 
 ProviderError failed(std::string msg) {
@@ -342,7 +342,7 @@ search(HttpClient& http, const std::string& query, const std::optional<std::stri
          {
              {"protocolVersion", "2025-03-26"},
              {"capabilities", nlohmann::json::object()},
-             {"clientInfo", {{"name", "TempLLM"}, {"version", SNIPPET_VERSION_STR}}},
+             {"clientInfo", {{"name", "TempLLM"}, {"version", TEMPLLM_VERSION_STR}}},
          }},
     };
     auto init_rpc =
@@ -443,4 +443,4 @@ search(HttpClient& http, const std::string& query, const std::optional<std::stri
   return Result<std::vector<Source>, ProviderError>::ok(std::move(sources));
 }
 
-} // namespace snippet::core::research
+} // namespace templlm::core::research

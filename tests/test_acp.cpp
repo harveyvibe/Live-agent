@@ -5,7 +5,7 @@
 
 #include "doctest/doctest.h"
 
-using namespace snippet::core;
+using namespace templlm::core;
 
 TEST_CASE("acp agent definition grants no file or shell tools") {
   CHECK(acp::agent_definition(false).find("tools: []") != std::string::npos);

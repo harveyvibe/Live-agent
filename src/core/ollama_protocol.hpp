@@ -12,7 +12,7 @@
 #include <string_view>
 #include <vector>
 
-namespace snippet::core::ollama {
+namespace templlm::core::ollama {
 
 inline constexpr std::uint32_t kChatContextTokens = 16384;
 inline constexpr std::size_t kMaxToolCallsPerResponse = 16;
@@ -78,4 +78,4 @@ private:
 // Maps HTTP status codes and response bodies into user-friendly ProviderErrors.
 [[nodiscard]] ProviderError map_http_status_error(int status_code, std::string_view body);
 
-} // namespace snippet::core::ollama
+} // namespace templlm::core::ollama
