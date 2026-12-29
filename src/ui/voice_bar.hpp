@@ -7,6 +7,7 @@
 #include "win32/antigravity_provider.hpp"
 #include "win32/audio_io.hpp"
 #include "win32/screen_capture.hpp"
+#include "win32/screen_share.hpp"
 #include "win32/voice_sidecar.hpp"
 #include "win32/win_utils.hpp"
 
@@ -70,10 +71,12 @@ private:
   void stop_session_loop();
   void session_loop_main(core::SettingsSnapshot snap, core::CancellationToken session_cancel);
   void reset_voice_backend();
+  void toggle_screen_share();
 
-  enum class HitZone { None, Body, MicButton, CloseButton };
+  enum class HitZone { None, Body, MicButton, ScreenButton, CloseButton };
   [[nodiscard]] HitZone hit_test_client(int x, int y) const;
   [[nodiscard]] RECT mic_button_rect() const;
+  [[nodiscard]] RECT screen_button_rect() const;
   [[nodiscard]] RECT close_button_rect() const;
 
   win32::GdiPlusSession gdi_;
@@ -101,6 +104,7 @@ private:
   win32::AudioPlayer player_;
   win32::BargeInMonitor barge_monitor_;
   win32::VoiceSidecar sidecar_;
+  win32::ScreenShare screen_;
   std::shared_ptr<win32::AntigravityProvider> voice_antigravity_;
   std::mutex backend_mutex_;
 };

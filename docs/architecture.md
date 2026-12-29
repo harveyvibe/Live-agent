@@ -69,6 +69,8 @@ Native Windows adapters implementing `templlm_core` abstractions and OS integrat
 | --- | --- |
 | `win_utils.*` | Wide/UTF-8 conversion, config directory resolution (`app_config_dir()`), env lookup |
 | `winhttp_client.*` | Concrete `core::HttpClient` over WinHTTP with handle-closing cancellation, streaming chunks, proxy/redirect control, and Winsock2 DNS resolution |
+| `voice_turn.*` | One voice turn: STT, streamed reply, and sentence-by-sentence TTS in parallel; `PlaybackGate` keeps a speculative answer silent until the user has finished |
+| `screen_share.*` | Latest screen frame for voice chat, held in memory only while sharing is on |
 | `credentials.*` | Windows Credential Manager storage for `TempLLM/You.com`, `TempLLM/OpenAiApiKey`, and `TempLLM/VoiceApiKey` with `SecureZeroMemory` wipe |
 | `settings_store.*` | Thread-safe `settings.json` loader and atomic writer (`tmp` file + flush + `MoveFileExW`) |
 | `autostart.*` | Optional sign-in startup registration |

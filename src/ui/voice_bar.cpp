@@ -7,12 +7,11 @@
 #include "win32/credentials.hpp"
 #include "win32/ollama_provider.hpp"
 #include "win32/openai_provider.hpp"
+#include "win32/voice_turn.hpp"
 #include "win32/winhttp_client.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <condition_variable>
-#include <deque>
 #include <objidl.h>
 #include <windowsx.h>
 
@@ -25,9 +24,24 @@ namespace {
 constexpr const wchar_t* kVoiceBarClass = L"TempLLMVoiceBarClass";
 constexpr UINT_PTR kAnimTimerId = 1;
 constexpr UINT kAnimIntervalMs = 33;
-constexpr int kBaseWidth = 340;
+constexpr int kBaseWidth = 380;
 constexpr int kBaseHeight = 56;
 constexpr std::size_t kMaxIncognitoMessages = 25; // system + 12 turns
+constexpr std::uint32_t kLiveContextTokens = 4096;
+constexpr std::uint32_t kLiveReplyTokens = 220;
+constexpr std::uint32_t kScreenIntervalMs = 2000;
+constexpr std::uint32_t kScreenMaxEdge = 1024;
+
+using ChatResult = core::Result<core::ChatMessage, core::ProviderError>;
+
+core::ChatMessage user_message(std::string text, const std::string& frame) {
+  core::ChatMessage message;
+  message.role = core::ChatRole::User;
+  message.content = std::move(text);
+  if (!frame.empty())
+    message.images = std::vector<std::string>{frame};
+  return message;
+}
 
 enum VoiceBarMsg : UINT {
   kMsgVoiceState = WM_APP + 101,
@@ -52,50 +66,6 @@ void add_rounded_rect_path(Gdiplus::GraphicsPath& path, float x, float y, float 
   path.AddArc(x, y + h - d, d, d, 90.0f, 90.0f);
   path.CloseFigure();
 }
-
-template <typename T> class BoundedQueue {
-public:
-  explicit BoundedQueue(std::size_t capacity = 32) : capacity_(capacity) {}
-
-  void push(T item) {
-    std::unique_lock lock(mutex_);
-    cv_not_full_.wait(lock, [&]() { return closed_ || items_.size() < capacity_; });
-    if (closed_)
-      return;
-    items_.push_back(std::move(item));
-    cv_not_empty_.notify_one();
-  }
-
-  bool pop(T& out) {
-    std::unique_lock lock(mutex_);
-    cv_not_empty_.wait(lock, [&]() { return closed_ || !items_.empty(); });
-    if (items_.empty())
-      return false;
-    out = std::move(items_.front());
-    items_.pop_front();
-    cv_not_full_.notify_one();
-    return true;
-  }
-
-  void close(bool clear_pending = false) {
-    {
-      std::lock_guard lock(mutex_);
-      closed_ = true;
-      if (clear_pending)
-        items_.clear();
-    }
-    cv_not_empty_.notify_all();
-    cv_not_full_.notify_all();
-  }
-
-private:
-  std::size_t capacity_;
-  std::mutex mutex_;
-  std::condition_variable cv_not_empty_;
-  std::condition_variable cv_not_full_;
-  std::deque<T> items_;
-  bool closed_ = false;
-};
 
 nlohmann::json read_skill_tool_definition() {
   return {
@@ -166,6 +136,7 @@ bool VoiceBar::create(HICON app_icon, const core::SettingsSnapshot& initial_sett
 }
 
 void VoiceBar::destroy() {
+  screen_.stop();
   stop_session_loop();
   sidecar_.stop();
   {
@@ -289,7 +260,19 @@ void VoiceBar::barge_in() {
   update_ui_state(VoiceBarState::Listening, "Đang nghe...");
 }
 
+void VoiceBar::toggle_screen_share() {
+  if (screen_.active())
+    screen_.stop();
+  else
+    screen_.start(kScreenIntervalMs, kScreenMaxEdge);
+  // The pill itself is noise to the model, so keep it out of the shared frames.
+  SetWindowDisplayAffinity(hwnd_, screen_.active() ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
 void VoiceBar::close_and_reset() {
+  if (screen_.active())
+    toggle_screen_share();
   stop_session_loop();
   {
     std::lock_guard lock(backend_mutex_);
@@ -354,12 +337,8 @@ void VoiceBar::update_ui_state(VoiceBarState state, const std::string& status_te
 void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
                                  core::CancellationToken session_cancel) {
   const auto& cfg = snap.config;
-  const auto& vcfg = cfg.voice;
-
-  if (!snap.effective_model.has_value()) {
-    update_ui_state(VoiceBarState::Error, "Chưa chọn model trong Settings");
-    return;
-  }
+  const core::VoiceConfig vcfg =
+      cfg.voice.live_mode ? core::voice::live_profile(cfg.voice) : cfg.voice;
 
   // 1. Lazily ensure local Python voice sidecar is running if local URLs are configured.
   const bool uses_local_stt = win32::VoiceSidecar::is_local_url(vcfg.stt_base_url);
@@ -386,9 +365,54 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
   const auto discovered_skills = core::skills::discover_skills(skills_root);
   const std::string skills_catalog = core::skills::format_skills_catalog(discovered_skills);
 
-  // 3. Prepare voice LLM provider (dedicated incognito Antigravity voice instance or Ollama).
+  // 3. Live mode answers from an on-device model, whose first word arrives in a fraction of the
+  // time any CLI or cloud backend needs. The configured backend stays as the fallback.
+  const std::string live_model = vcfg.live_mode ? vcfg.live_model : std::string();
+  bool use_live_model = false;
+  bool all_layers_on_gpu = true; // about twice as fast; settled before the first turn
+  auto live_chat = [&](std::vector<core::ChatMessage> messages, std::uint32_t max_tokens,
+                       const core::CancellationToken& cancel,
+                       const core::GenerationCallback& on_event) -> ChatResult {
+    win32::WinHttpClient live_http;
+    auto provider = win32::OllamaProvider::create(live_http, cfg.ollama_base_url);
+    if (!provider)
+      return ChatResult::err(provider.error());
+    core::GenerationRequest request;
+    request.model = live_model;
+    request.messages = std::move(messages);
+    request.context_tokens = kLiveContextTokens;
+    request.max_output_tokens = max_tokens;
+    request.all_layers_on_gpu = all_layers_on_gpu;
+    request.keep_alive = "30m"; // reloading takes about 20 s
+    return provider.value().stream_chat(request, cancel, on_event, {});
+  };
+  auto system_messages = [&]() {
+    auto built = core::build_voice_prompt("-", vcfg.custom_system_prompt,
+                                          live_model.empty() ? skills_catalog : std::string());
+    std::vector<core::ChatMessage> out;
+    if (built) {
+      out = std::move(built.value());
+      out.pop_back();
+    }
+    return out;
+  };
+  if (!live_model.empty()) {
+    update_ui_state(VoiceBarState::Connecting, "Nạp model live...");
+    // Loads the weights and leaves the system prompt in the model's cache.
+    auto warm = system_messages();
+    warm.push_back(user_message("Xin chào", {}));
+    use_live_model = live_chat(warm, 1, session_cancel, {}).is_ok();
+    if (!use_live_model && !session_cancel.is_cancelled()) {
+      all_layers_on_gpu = false; // not enough free VRAM: let Ollama decide what fits
+      use_live_model = live_chat(std::move(warm), 1, session_cancel, {}).is_ok();
+    }
+    if (session_cancel.is_cancelled())
+      return;
+  }
+
+  // 4. Prepare the configured backend (dedicated incognito Antigravity voice instance or HTTP).
   std::shared_ptr<win32::AntigravityProvider> antigravity;
-  if (cfg.backend == core::Backend::Antigravity) {
+  if (!use_live_model && cfg.backend == core::Backend::Antigravity) {
     std::lock_guard lock(backend_mutex_);
     if (!voice_antigravity_) {
       voice_antigravity_ =
@@ -396,6 +420,12 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
               cfg.antigravity_dir, vcfg.voice_web_search, skills_root, vcfg.custom_system_prompt));
     }
     antigravity = voice_antigravity_;
+  }
+  if (!use_live_model && !snap.effective_model.has_value()) {
+    update_ui_state(VoiceBarState::Error, live_model.empty()
+                                              ? "Chưa chọn model trong Settings"
+                                              : "Chưa có model live: ollama pull " + live_model);
+    return;
   }
   if (antigravity) {
     antigravity->reset_session();
@@ -412,15 +442,84 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     }
   }
 
+  auto backend_chat = [&](std::vector<core::ChatMessage> messages,
+                          const core::CancellationToken& cancel,
+                          const core::GenerationCallback& on_event) -> ChatResult {
+    core::GenerationRequest request;
+    request.model = *snap.effective_model;
+    request.messages = std::move(messages);
+    if (antigravity)
+      return antigravity->stream_chat(request, cancel, on_event, {});
+
+    win32::WinHttpClient http;
+    std::unique_ptr<core::LlmProvider> provider;
+    if (cfg.backend == core::Backend::OpenAI) {
+      std::optional<std::string> key;
+      if (auto k = win32::read_openai_api_key(); k && k.value().has_value())
+        key = *k.value();
+      auto made = win32::OpenAiProvider::create(http, cfg.openai_base_url, key);
+      if (!made)
+        return ChatResult::err(made.error());
+      provider = std::make_unique<win32::OpenAiProvider>(std::move(made.value()));
+    } else {
+      auto made = win32::OllamaProvider::create(http, cfg.ollama_base_url);
+      if (!made)
+        return ChatResult::err(made.error());
+      provider = std::make_unique<win32::OllamaProvider>(std::move(made.value()));
+    }
+
+    std::vector<nlohmann::json> tools;
+    if (!discovered_skills.empty())
+      tools.push_back(read_skill_tool_definition());
+    auto reply = provider->stream_chat(request, cancel, on_event, tools);
+    // On-demand read_skill calls (read-only, at most two rounds).
+    for (int step = 0;
+         step < 2 && reply && !reply.value().tool_calls.empty() && !cancel.is_cancelled(); ++step) {
+      request.messages.push_back(reply.value());
+      for (const auto& call : reply.value().tool_calls) {
+        core::ChatMessage tool_msg;
+        tool_msg.role = core::ChatRole::Tool;
+        tool_msg.tool_name = call.function.name;
+        const auto& args = call.function.arguments;
+        if (call.function.name == "read_skill" && args.is_object() && args.contains("name") &&
+            args.at("name").is_string()) {
+          auto content =
+              core::skills::read_skill_content(skills_root, args.at("name").get<std::string>());
+          tool_msg.content = content ? content.value() : ("Error: " + content.error());
+        } else {
+          tool_msg.content = "Error: only read_skill is permitted in voice chat.";
+        }
+        request.messages.push_back(std::move(tool_msg));
+      }
+      if (on_event)
+        on_event({core::GenerationEventKind::Reset, {}});
+      reply = provider->stream_chat(request, cancel, on_event, tools);
+    }
+    return reply;
+  };
+
   std::optional<std::string> voice_api_key;
   if (auto key_res = win32::read_voice_api_key(); key_res && key_res.value().has_value()) {
     voice_api_key = *key_res.value();
   }
 
-  win32::WinHttpClient http;
-  std::vector<core::ChatMessage> history;
+  std::vector<core::ChatMessage> history = system_messages();
 
-  // 4. Hands-free continuous conversation loop (incognito RAM-only history).
+  // One attempt at answering. Live mode starts it during a short pause, before it is certain that
+  // the user is done; the gate keeps it silent until then, and it is thrown away if they go on.
+  struct Attempt {
+    win32::PlaybackGate gate;
+    core::CancellationToken cancel;
+    win32::VoiceTurnResult result;
+    std::thread worker;
+    ~Attempt() {
+      cancel.cancel();
+      if (worker.joinable())
+        worker.join();
+    }
+  };
+
+  // 5. Hands-free continuous conversation loop (incognito RAM-only history).
   while (!session_cancel.is_cancelled()) {
     if (paused_.load(std::memory_order_acquire)) {
       audio_level_.store(0.0f, std::memory_order_relaxed);
@@ -436,16 +535,105 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
       turn_cancel_ = turn_cancel;
     }
 
-    // --- Stage A: Listen with VAD ---
+    std::string frame; // screen as it was when the user started talking
+    std::vector<std::unique_ptr<Attempt>> abandoned;
+    std::unique_ptr<Attempt> attempt;
+    std::unique_ptr<Attempt> prefill;
+
+    auto begin_attempt = [&](std::vector<std::int16_t> samples) {
+      attempt = std::make_unique<Attempt>();
+      Attempt* self = attempt.get();
+      turn_cancel.on_cancel([cancel = self->cancel] { cancel.cancel(); });
+
+      win32::VoiceTurnOptions turn;
+      turn.voice = vcfg;
+      turn.api_key = voice_api_key;
+      turn.eager_first_clause = vcfg.live_mode;
+      turn.build_messages =
+          [&history,
+           frame](const std::string& text) -> std::optional<std::vector<core::ChatMessage>> {
+        if (text.empty())
+          return std::nullopt;
+        auto messages = history;
+        messages.push_back(user_message(text, frame));
+        return messages;
+      };
+      if (use_live_model) {
+        turn.warm_up = [&, frame](const core::CancellationToken& cancel) {
+          auto messages = history;
+          messages.push_back(user_message({}, frame));
+          (void)live_chat(std::move(messages), 1, cancel, {});
+        };
+      }
+      turn.chat = [&](std::vector<core::ChatMessage> messages,
+                      const core::CancellationToken& cancel,
+                      const core::GenerationCallback& on_event) {
+        return use_live_model ? live_chat(std::move(messages), kLiveReplyTokens, cancel, on_event)
+                              : backend_chat(std::move(messages), cancel, on_event);
+      };
+      turn.play = [&](const std::vector<std::uint8_t>& wav, const core::CancellationToken& cancel) {
+        if (vcfg.voice_barge_in && !barge_monitor_.is_running()) {
+          (void)barge_monitor_.start(std::max(vcfg.vad_threshold * 1.8, 0.03),
+                                     [this]() { barge_in(); });
+        }
+        (void)player_.play_wav(
+            wav, cancel, [&](float rms) { audio_level_.store(rms, std::memory_order_relaxed); });
+      };
+      if (vcfg.auto_start_sidecar && uses_local_tts) {
+        turn.recover_speech = [&](const core::CancellationToken& cancel) {
+          win32::VoiceSidecarOptions retry;
+          retry.base_url = vcfg.tts_base_url;
+          retry.python_path = vcfg.python_path;
+          if (uses_local_stt)
+            retry.preload_stt = vcfg.stt_model;
+          return sidecar_.ensure_running(retry, cancel, {}).is_ok();
+        };
+      }
+      turn.on_stage = [this, self](win32::VoiceTurnStage stage) {
+        if (stage == win32::VoiceTurnStage::Speaking)
+          update_ui_state(VoiceBarState::Speaking, "Đang nói...");
+        else if (self->gate.is_open())
+          update_ui_state(VoiceBarState::Thinking, "Đang nghĩ...");
+      };
+      self->worker = std::thread([self, turn = std::move(turn), samples = std::move(samples)] {
+        self->result = win32::run_voice_turn(turn, samples, 16000, self->gate, self->cancel);
+      });
+    };
+
+    // --- Listen ---
     update_ui_state(VoiceBarState::Listening, "Đang nghe...");
     win32::VadOptions vad;
     vad.sample_rate = 16000;
     vad.silence_ms = vcfg.vad_silence_ms;
     vad.energy_threshold = vcfg.vad_threshold;
+    if (use_live_model) {
+      vad.pause_ms = core::kLivePauseMs;
+      vad.on_pause = [&](const std::vector<std::int16_t>& samples) { begin_attempt(samples); };
+      vad.on_resume = [&] {
+        if (attempt) {
+          attempt->cancel.cancel();
+          abandoned.push_back(std::move(attempt));
+        }
+      };
+    }
 
     auto rec = recorder_.record_utterance(
         vad, turn_cancel, [&](float rms) { audio_level_.store(rms, std::memory_order_relaxed); },
-        {});
+        [&] {
+          frame = screen_.latest();
+          if (!use_live_model)
+            return;
+          // While the user is still talking, wake the GPU and let the model take in the previous
+          // turn and the screen, so that only the new words are left to read.
+          prefill = std::make_unique<Attempt>();
+          Attempt* self = prefill.get();
+          turn_cancel.on_cancel([cancel = self->cancel] { cancel.cancel(); });
+          self->worker = std::thread([&, self] {
+            auto messages = history;
+            messages.push_back(user_message({}, frame));
+            (void)live_chat(std::move(messages), 1, self->cancel, {});
+          });
+        });
 
     audio_level_.store(0.0f, std::memory_order_relaxed);
     if (session_cancel.is_cancelled())
@@ -461,252 +649,48 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
       continue;
     }
 
-    // --- Stage B: Transcribe speech (STT) ---
-    update_ui_state(VoiceBarState::Thinking, "Đang nghe hiểu...");
-    const auto wav_bytes =
-        core::voice::encode_wav_pcm16(rec.value().samples, rec.value().sample_rate, 1);
-    auto stt = core::voice::transcribe_audio(http, vcfg, wav_bytes, voice_api_key, turn_cancel);
-    if (session_cancel.is_cancelled())
-      break;
-    if (turn_cancel.is_cancelled())
-      continue;
-    if (!stt) {
-      update_ui_state(VoiceBarState::Error, stt.error());
-      paused_.store(true, std::memory_order_release);
-      continue;
-    }
-    const std::string user_text = std::string(core::utf8::trim_ascii(stt.value()));
-    if (user_text.empty()) {
-      continue;
-    }
-
-    // --- Stage C: Build ultra-lean incognito prompt ---
-    std::vector<core::ChatMessage> turn_messages;
-    if (history.empty()) {
-      auto built = core::build_voice_prompt(user_text, vcfg.custom_system_prompt, skills_catalog);
-      if (!built)
-        continue;
-      turn_messages = std::move(built.value());
-    } else {
-      turn_messages = history;
-      core::ChatMessage next_user;
-      next_user.role = core::ChatRole::User;
-      next_user.content = user_text;
-      turn_messages.push_back(std::move(next_user));
-    }
-
-    // --- Stage D: Stream LLM + Pipelined sentence-by-sentence TTS ---
+    // --- Answer ---
+    if (!attempt)
+      begin_attempt(std::move(rec.value().samples));
     update_ui_state(VoiceBarState::Thinking, "Đang nghĩ...");
-
-    auto sentence_queue = std::make_shared<BoundedQueue<std::string>>(16);
-    auto audio_queue = std::make_shared<BoundedQueue<std::vector<std::uint8_t>>>(3);
-    std::mutex tts_err_mutex;
-    std::string tts_error;
-    std::atomic<bool> played_any_audio{false};
-
-    turn_cancel.on_cancel([this, sentence_queue, audio_queue]() {
-      sentence_queue->close(true);
-      audio_queue->close(true);
-      barge_monitor_.stop();
-      player_.stop();
-    });
-
-    // TTS synthesis worker (synthesizes sentence N+1 while N plays).
-    std::thread synth_thread([&]() {
-      win32::WinHttpClient tts_http;
-      std::string sentence;
-      while (!turn_cancel.is_cancelled() && sentence_queue->pop(sentence)) {
-        auto synth =
-            core::voice::synthesize_speech(tts_http, vcfg, sentence, voice_api_key, turn_cancel);
-        if (turn_cancel.is_cancelled())
-          break;
-        // If local sidecar exited mid-session, restart it once and retry this chunk transparently.
-        if (!synth && vcfg.auto_start_sidecar && uses_local_tts && !session_cancel.is_cancelled()) {
-          win32::VoiceSidecarOptions retry_opts;
-          retry_opts.base_url = vcfg.tts_base_url;
-          retry_opts.python_path = vcfg.python_path;
-          if (uses_local_stt)
-            retry_opts.preload_stt = vcfg.stt_model;
-          if (sidecar_.ensure_running(retry_opts, turn_cancel, {})) {
-            synth = core::voice::synthesize_speech(tts_http, vcfg, sentence, voice_api_key,
-                                                   turn_cancel);
-          }
-        }
-        if (turn_cancel.is_cancelled())
-          break;
-        if (!synth) {
-          std::lock_guard lock(tts_err_mutex);
-          if (tts_error.empty())
-            tts_error = synth.error();
-          continue;
-        }
-        if (!synth.value().empty()) {
-          audio_queue->push(std::move(synth.value()));
-        }
-      }
-      audio_queue->close(false);
-    });
-
-    // Audio playback worker.
-    std::thread play_thread([&]() {
-      std::vector<std::uint8_t> wav;
-      bool barge_started = false;
-      while (!turn_cancel.is_cancelled() && audio_queue->pop(wav)) {
-        if (wav.size() <= 44) {
-          continue; // Header-only silent WAV (e.g. skipped unpronounceable chunk).
-        }
-        played_any_audio.store(true, std::memory_order_release);
-        update_ui_state(VoiceBarState::Speaking, "Đang nói...");
-        if (vcfg.voice_barge_in && !barge_started) {
-          barge_started = true;
-          (void)barge_monitor_.start(std::max(vcfg.vad_threshold * 1.8, 0.03),
-                                     [this]() { barge_in(); });
-        }
-        (void)player_.play_wav(wav, turn_cancel, [&](float rms) {
-          audio_level_.store(rms, std::memory_order_relaxed);
-        });
-        audio_level_.store(0.0f, std::memory_order_relaxed);
-      }
-      barge_monitor_.stop();
-    });
-
-    core::voice::SentenceChunker chunker;
-    auto on_llm_event = [&](const core::GenerationEvent& ev) {
-      if (turn_cancel.is_cancelled())
-        return;
-      if (ev.kind == core::GenerationEventKind::Reset) {
-        chunker.reset();
-        return;
-      }
-      auto sentences = chunker.push(ev.text);
-      for (auto& s : sentences) {
-        sentence_queue->push(std::move(s));
-      }
-    };
-
-    core::GenerationRequest gen_req;
-    gen_req.model = *snap.effective_model;
-    gen_req.messages = turn_messages;
-    gen_req.thinking = false; // Fast natural voice response; no slow thinking blocks.
-
-    core::Result<core::ChatMessage, core::ProviderError> llm_res =
-        core::Result<core::ChatMessage, core::ProviderError>::err(
-            core::ProviderError::request_failed("No LLM backend."));
-
-    if (antigravity) {
-      llm_res = antigravity->stream_chat(gen_req, turn_cancel, on_llm_event, {});
-    } else {
-      std::optional<win32::OllamaProvider> ollama_prov;
-      std::optional<win32::OpenAiProvider> openai_prov;
-      core::LlmProvider* http_prov = nullptr;
-      if (cfg.backend == core::Backend::OpenAI) {
-        std::optional<std::string> openai_key;
-        if (auto k = win32::read_openai_api_key(); k && k.value().has_value()) {
-          openai_key = *k.value();
-        }
-        auto prov = win32::OpenAiProvider::create(http, cfg.openai_base_url, openai_key);
-        if (!prov) {
-          llm_res = core::Result<core::ChatMessage, core::ProviderError>::err(prov.error());
-        } else {
-          openai_prov.emplace(std::move(prov.value()));
-          http_prov = &*openai_prov;
-        }
-      } else {
-        auto prov = win32::OllamaProvider::create(http, cfg.ollama_base_url);
-        if (!prov) {
-          llm_res = core::Result<core::ChatMessage, core::ProviderError>::err(prov.error());
-        } else {
-          ollama_prov.emplace(std::move(prov.value()));
-          http_prov = &*ollama_prov;
-        }
-      }
-
-      if (http_prov != nullptr) {
-        std::vector<nlohmann::json> tools;
-        if (!discovered_skills.empty()) {
-          tools.push_back(read_skill_tool_definition());
-        }
-        llm_res = http_prov->stream_chat(gen_req, turn_cancel, on_llm_event, tools);
-        // Handle on-demand read_skill tool call for HTTP backends (read-only, max 2 skill reads).
-        for (int step = 0; step < 2 && llm_res && !llm_res.value().tool_calls.empty() &&
-                           !turn_cancel.is_cancelled();
-             ++step) {
-          gen_req.messages.push_back(llm_res.value());
-          for (const auto& call : llm_res.value().tool_calls) {
-            core::ChatMessage tool_msg;
-            tool_msg.role = core::ChatRole::Tool;
-            tool_msg.tool_name = call.function.name;
-            if (call.function.name == "read_skill" && call.function.arguments.is_object() &&
-                call.function.arguments.contains("name") &&
-                call.function.arguments.at("name").is_string()) {
-              const std::string skill_name = call.function.arguments.at("name").get<std::string>();
-              auto content = core::skills::read_skill_content(skills_root, skill_name);
-              tool_msg.content = content ? content.value() : ("Error: " + content.error());
-            } else {
-              tool_msg.content = "Error: only read_skill is permitted in voice chat.";
-            }
-            gen_req.messages.push_back(std::move(tool_msg));
-          }
-          chunker.reset();
-          llm_res = http_prov->stream_chat(gen_req, turn_cancel, on_llm_event, tools);
-        }
-      }
-    }
-
-    if (llm_res && !turn_cancel.is_cancelled()) {
-      if (auto tail = chunker.flush(); tail.has_value()) {
-        sentence_queue->push(std::move(*tail));
-      }
-    }
-    sentence_queue->close(turn_cancel.is_cancelled());
-
-    if (synth_thread.joinable())
-      synth_thread.join();
-    if (play_thread.joinable())
-      play_thread.join();
+    attempt->gate.open();
+    attempt->worker.join();
+    // Discarded work may still be reading `history`, which is about to change.
+    abandoned.clear();
+    prefill.reset();
+    barge_monitor_.stop();
+    audio_level_.store(0.0f, std::memory_order_relaxed);
 
     {
       std::lock_guard lock(turn_mutex_);
       turn_cancel_ = core::CancellationToken{};
     }
-
-    audio_level_.store(0.0f, std::memory_order_relaxed);
     if (session_cancel.is_cancelled())
       break;
     if (turn_cancel.is_cancelled())
       continue;
 
-    if (!llm_res) {
-      update_ui_state(VoiceBarState::Error, llm_res.error().user_message());
+    const auto& result = attempt->result;
+    if (!result.error.empty()) {
+      update_ui_state(VoiceBarState::Error, result.error);
       paused_.store(true, std::memory_order_release);
       continue;
     }
-
-    std::string tts_err_copy;
-    {
-      std::lock_guard lock(tts_err_mutex);
-      tts_err_copy = tts_error;
-    }
-    if (!tts_err_copy.empty() && !played_any_audio.load(std::memory_order_acquire)) {
-      update_ui_state(VoiceBarState::Error, tts_err_copy);
-      paused_.store(true, std::memory_order_release);
+    if (result.user_text.empty())
       continue;
+
+    // Brief cancellable cooldown so that the echo of the reply's tail does not trigger the VAD.
+    for (int i = 0; result.played_audio && i < 10 && !session_cancel.is_cancelled() &&
+                    !paused_.load(std::memory_order_acquire);
+         ++i) {
+      Sleep(25);
     }
 
-    // Brief cancellable cooldown after speaker playback so tail echo does not re-trigger VAD.
-    if (played_any_audio.load(std::memory_order_acquire)) {
-      for (int i = 0;
-           i < 10 && !session_cancel.is_cancelled() && !paused_.load(std::memory_order_acquire);
-           ++i) {
-        Sleep(25);
-      }
-    }
-
-    // Commit turn to bounded in-RAM incognito history.
-    history = std::move(turn_messages);
+    // Commit the turn to bounded in-RAM history. Screen frames are never kept.
+    history.push_back(user_message(result.user_text, {}));
     core::ChatMessage reply_msg;
     reply_msg.role = core::ChatRole::Assistant;
-    reply_msg.content = llm_res.value().content;
+    reply_msg.content = result.reply;
     history.push_back(std::move(reply_msg));
     while (history.size() > kMaxIncognitoMessages && history.size() > 3) {
       history.erase(history.begin() + 1, history.begin() + 3);
@@ -725,6 +709,13 @@ RECT VoiceBar::mic_button_rect() const {
   const int left = close_left - gap - btn;
   const int top = (h - btn) / 2;
   return RECT{left, top, left + btn, top + btn};
+}
+
+RECT VoiceBar::screen_button_rect() const {
+  RECT rc = mic_button_rect();
+  const LONG step = (rc.right - rc.left) + static_cast<LONG>(8 * scale_factor_);
+  OffsetRect(&rc, -step, 0);
+  return rc;
 }
 
 RECT VoiceBar::close_button_rect() const {
@@ -746,6 +737,9 @@ VoiceBar::HitZone VoiceBar::hit_test_client(int x, int y) const {
   const RECT mic_rc = mic_button_rect();
   if (PtInRect(&mic_rc, pt))
     return HitZone::MicButton;
+  const RECT screen_rc = screen_button_rect();
+  if (PtInRect(&screen_rc, pt))
+    return HitZone::ScreenButton;
   return HitZone::Body;
 }
 
@@ -844,6 +838,26 @@ void VoiceBar::paint(HDC hdc) {
       }
     }
 
+    // Screen-share button: a small monitor, filled in the error colour while frames are being sent.
+    const RECT screen_rc = screen_button_rect();
+    {
+      const bool sharing = screen_.active();
+      const COLORREF fill =
+          sharing ? theme_.error_text
+                  : (hovered_ == HitZone::ScreenButton ? theme_.border : theme_.surface);
+      Gdiplus::SolidBrush fill_brush(to_gdip(fill));
+      g.FillEllipse(&fill_brush, static_cast<INT>(screen_rc.left), static_cast<INT>(screen_rc.top),
+                    static_cast<INT>(screen_rc.right - screen_rc.left),
+                    static_cast<INT>(screen_rc.bottom - screen_rc.top));
+      Gdiplus::Pen pen(to_gdip(sharing ? theme_.background : theme_.foreground),
+                       static_cast<float>(1.6 * scale_factor_));
+      const float cx = (screen_rc.left + screen_rc.right) * 0.5f;
+      const float cy = (screen_rc.top + screen_rc.bottom) * 0.5f;
+      const float s = static_cast<float>(scale_factor_);
+      g.DrawRectangle(&pen, cx - 6.5f * s, cy - 5.5f * s, 13.0f * s, 8.5f * s);
+      g.DrawLine(&pen, cx - 3.5f * s, cy + 6.0f * s, cx + 3.5f * s, cy + 6.0f * s);
+    }
+
     // Close (x) circular button.
     const RECT close_rc = close_button_rect();
     draw_circle_btn(close_rc, hovered_ == HitZone::CloseButton, false);
@@ -858,11 +872,11 @@ void VoiceBar::paint(HDC hdc) {
   }
 
   // Draw crisp single-line status label using Win32 GDI font.
-  const RECT mic_rc = mic_button_rect();
+  const RECT leftmost_rc = screen_button_rect();
   RECT text_rc{};
   text_rc.left = static_cast<LONG>(112 * scale_factor_);
   text_rc.top = 0;
-  text_rc.right = mic_rc.left - static_cast<LONG>(8 * scale_factor_);
+  text_rc.right = leftmost_rc.left - static_cast<LONG>(8 * scale_factor_);
   text_rc.bottom = h;
 
   SetBkMode(mem, TRANSPARENT);
@@ -974,6 +988,10 @@ LRESULT VoiceBar::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
       close_and_reset();
       return 0;
     }
+    if (hz == HitZone::ScreenButton) {
+      toggle_screen_share();
+      return 0;
+    }
     if (hz == HitZone::MicButton) {
       if (state_ == VoiceBarState::Listening) {
         paused_.store(true, std::memory_order_release);
@@ -998,6 +1016,10 @@ LRESULT VoiceBar::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
   case WM_KEYDOWN:
     if (wp == VK_ESCAPE) {
       close_and_reset();
+      return 0;
+    }
+    if (wp == 'S') {
+      toggle_screen_share();
       return 0;
     }
     if (wp == VK_SPACE) {

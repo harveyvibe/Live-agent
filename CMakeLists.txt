@@ -113,6 +113,8 @@ if(TEMPLLM_BUILD_APP)
     src/win32/capture_input.cpp
     src/win32/audio_io.cpp
     src/win32/voice_sidecar.cpp
+    src/win32/voice_turn.cpp
+    src/win32/screen_share.cpp
   )
   target_link_libraries(templlm_win32
     PUBLIC
@@ -217,5 +219,13 @@ if(TEMPLLM_BUILD_TESTS)
       )
     endif()
     add_test(NAME templlm_win32_tests COMMAND templlm_win32_tests)
+
+    # Manual benchmark: needs a running voice sidecar and Ollama, so it is not part of ctest.
+    add_executable(voice_latency EXCLUDE_FROM_ALL tests/voice_latency.cpp)
+    target_link_libraries(voice_latency PRIVATE templlm_win32)
+    templlm_set_warnings(voice_latency)
+    if(MINGW)
+      target_link_options(voice_latency PRIVATE -static -static-libgcc -static-libstdc++)
+    endif()
   endif()
 endif()

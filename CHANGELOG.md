@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.11.0
+
+- Voice chat has a live mode, on by default (Settings > Voice): speech recognition, the model (`gemma4:e2b-it-qat` through Ollama) and the voice all run on this computer. It starts answering during a short pause, stays silent until the pause is clearly the end of the turn, and drops the answer if you keep talking. If the live model is not installed, the configured backend answers instead. Live mode recognizes Vietnamese only.
+- The voice bar can share the screen (screen button or `S`). It is off by default, the button stays red while sharing, and frames are never written to disk. They go to whichever model answers: the live model on this computer, or the configured backend (possibly a cloud service) when live mode is off or its model is missing.
+- Fixed streamed replies arriving in 16 KB blocks instead of word by word, in the popup as well as in voice chat.
+- `scripts/setup-voice.ps1` must be run again to install the live speech models.
+
 ## v0.10.0
 
 - Added native LaTeX math rendering (`$...$`, `\(...\)`, `$$...$$`, `\[...\]`) with a C++20 AST parser and 2D GDI+ layout for fractions, roots, scripts, big operators with limits, matrices/cases, accents, and Greek/math symbols.

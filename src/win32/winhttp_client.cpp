@@ -5,6 +5,7 @@
 
 #include "win32/win_utils.hpp"
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <mutex>
@@ -279,9 +280,15 @@ WinHttpClient::send_stream(const core::HttpRequest& request,
           core::HttpError{core::HttpError::Kind::Cancelled, "Request cancelled."});
     }
 
+    // A synchronous WinHttpReadData blocks until the whole buffer is full, which would hold back
+    // streamed tokens until the reply ends. Ask for only what has already arrived.
+    DWORD available = 0;
     DWORD bytes_read = 0;
-    if (!WinHttpReadData(raw_req, chunk_buf.data(), static_cast<DWORD>(chunk_buf.size()),
-                         &bytes_read)) {
+    if (!WinHttpQueryDataAvailable(raw_req, &available) ||
+        (available > 0 &&
+         !WinHttpReadData(raw_req, chunk_buf.data(),
+                          std::min(available, static_cast<DWORD>(chunk_buf.size())),
+                          &bytes_read))) {
       const DWORD err = GetLastError();
       const bool cancelled = tracker->is_cancelled() || cancellation.is_cancelled();
       close_if_owned();

@@ -13,6 +13,7 @@ import math
 import os
 import struct
 import sys
+import tempfile
 import threading
 import time
 import unicodedata
@@ -26,6 +27,33 @@ if str(VOICE_DIR) not in sys.path:
     sys.path.insert(0, str(VOICE_DIR))
 
 import server  # noqa: E402
+
+
+class TestFastEngines(unittest.TestCase):
+    def test_piper_keeps_one_voice_even_without_diacritics(self) -> None:
+        self.assertEqual(server.resolve_tts_engine("piper", "Paris."), "piper")
+        self.assertEqual(server.resolve_tts_engine("piper", "Xin chào"), "piper")
+
+    def test_only_zipformer_selects_the_fast_stt(self) -> None:
+        self.assertTrue(server.is_fast_stt_model(" Zipformer "))
+        for model in (None, "", "auto", "small", "whisper-1"):
+            self.assertFalse(server.is_fast_stt_model(model))
+
+    def test_missing_package_is_reported_not_crashed(self) -> None:
+        manager = server.VoiceEngineManager()
+        payload = server.SpeechRequestPayload(input="Xin chào", model="piper")
+        with mock.patch.object(server.fast_engines, "is_installed", return_value=False):
+            with self.assertRaises(server.EngineUnavailableError):
+                manager.synthesize_speech(payload)
+
+    def test_download_with_wrong_checksum_leaves_nothing_behind(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(
+                server.fast_engines.urllib.request, "urlopen", return_value=io.BytesIO(b"junk")
+            ):
+                with self.assertRaises(RuntimeError):
+                    server.fast_engines.ensure_model(Path(tmp), server.fast_engines.STT_DIR)
+            self.assertEqual(os.listdir(tmp), [])
 
 
 class TestLanguageRouting(unittest.TestCase):

@@ -147,6 +147,30 @@ bool is_abbreviation_before_dot(std::string_view buf, std::size_t dot_pos) {
   return false;
 }
 
+// Where the opening words of a reply can be cut without waiting for punctuation: before a word that
+// starts a new phrase, or after five words at the latest. Returns npos while undecided.
+std::size_t opening_phrase_end(std::string_view text) {
+  static constexpr std::array<std::string_view, 14> kPhraseStarters = {
+      "và", "thì", "là", "nhưng", "vì", "nên", "để", "mà", "do", "khi", "nếu", "với", "bằng", "như",
+  };
+  std::size_t words = 0;
+  std::size_t start = 0;
+  while (true) {
+    const std::size_t space = text.find(' ', start);
+    if (space == std::string_view::npos)
+      return std::string_view::npos; // the last word may still be growing
+    if (space > start) {
+      const std::string_view word = text.substr(start, space - start);
+      if (words >= 3 &&
+          std::find(kPhraseStarters.begin(), kPhraseStarters.end(), word) != kPhraseStarters.end())
+        return start;
+      if (++words == 5)
+        return space + 1;
+    }
+    start = space + 1;
+  }
+}
+
 void write_le16(std::vector<std::uint8_t>& out, std::uint16_t v) {
   out.push_back(static_cast<std::uint8_t>(v & 0xFF));
   out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFF));
@@ -229,6 +253,7 @@ Result<VoiceConfig> VoiceConfig::normalized() const {
     copy.tts_voice_en = std::string(kDefaultTtsVoiceEn);
   }
 
+  copy.live_model = std::string(utf8::trim_ascii(copy.live_model));
   copy.tts_voice_custom = std::string(utf8::trim_ascii(copy.tts_voice_custom));
   copy.python_path = std::string(utf8::trim_ascii(copy.python_path));
   copy.skills_dir = std::string(utf8::trim_ascii(copy.skills_dir));
@@ -252,6 +277,8 @@ Result<VoiceConfig> VoiceConfig::normalized() const {
 void to_json(nlohmann::json& j, const VoiceConfig& v) {
   j = nlohmann::json{
       {"autoStartSidecar", v.auto_start_sidecar},
+      {"liveMode", v.live_mode},
+      {"liveModel", v.live_model},
       {"sttBaseUrl", v.stt_base_url},
       {"sttModel", v.stt_model},
       {"ttsBaseUrl", v.tts_base_url},
@@ -285,6 +312,8 @@ void from_json(const nlohmann::json& j, VoiceConfig& v) {
   };
 
   read_bool("autoStartSidecar", v.auto_start_sidecar);
+  read_bool("liveMode", v.live_mode);
+  read_str("liveModel", v.live_model);
   read_str("sttBaseUrl", v.stt_base_url);
   read_str("sttModel", v.stt_model);
   read_str("ttsBaseUrl", v.tts_base_url);
@@ -317,6 +346,19 @@ void from_json(const nlohmann::json& j, VoiceConfig& v) {
 }
 
 namespace voice {
+
+VoiceConfig live_profile(const VoiceConfig& config) {
+  VoiceConfig live = config;
+  if (is_loopback(config.stt_base_url))
+    live.stt_model = "zipformer";
+  if (is_loopback(config.tts_base_url) && config.tts_routing == TtsRouting::Auto) {
+    live.tts_routing = TtsRouting::Custom;
+    live.tts_model = "piper";
+    live.tts_voice_custom = "auto";
+  }
+  live.vad_silence_ms = std::min(config.vad_silence_ms, kLiveSilenceMs);
+  return live;
+}
 
 SpeechLanguage detect_speech_language(std::string_view text) {
   std::size_t idx = 0;
@@ -545,12 +587,26 @@ std::vector<std::string> SentenceChunker::push(std::string_view delta) {
       }
     }
 
+    // The very first words: a clause is enough, as long as it is not just "Ừ,".
+    if (cut == std::string::npos && waiting_for_first_) {
+      for (std::size_t i = 10; i + 1 < buffer_.size(); ++i) {
+        if ((buffer_[i] == ',' || buffer_[i] == ';' || buffer_[i] == ':') &&
+            buffer_[i + 1] == ' ') {
+          cut = i + 2;
+          break;
+        }
+      }
+      if (cut == std::string::npos)
+        cut = opening_phrase_end(buffer_);
+    }
+
     if (cut == std::string::npos)
       break;
 
     std::string chunk = sanitize_for_speech(std::string_view(buffer_).substr(0, cut));
     buffer_.erase(0, cut);
     if (!chunk.empty()) {
+      waiting_for_first_ = false;
       emitted.push_back(std::move(chunk));
     }
   }
@@ -568,6 +624,7 @@ std::optional<std::string> SentenceChunker::flush() {
 
 void SentenceChunker::reset() {
   buffer_.clear();
+  waiting_for_first_ = eager_first_;
 }
 
 std::vector<std::uint8_t> encode_wav_pcm16(std::span<const std::int16_t> samples,
