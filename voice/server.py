@@ -394,7 +394,7 @@ def resolve_tts_engine(model: str, text: str) -> str:
     """Resolve the TTS engine ('piper', 'vieneu' or 'kokoro') for a model and input text."""
     normalized_model = (model or "auto").strip().lower()
     if normalized_model == "piper":
-        # Explicit only: one voice for the whole reply, including chunks without diacritics.
+        # Explicit only; `voice` selects the language ("vi" or "en").
         return "piper"
     if normalized_model in ("", "auto", "tts-1", "tts-1-hd"):
         return "vieneu" if contains_vietnamese(text) else "kokoro"
@@ -676,7 +676,7 @@ class VoiceEngineManager:
         self._kokoro_engine: Any = None
         self._vieneu_engine: Any = None
         self._engines_cache: Optional[Dict[str, bool]] = None
-        self.fast = fast_engines.FastVietnamese(self.models_dir)
+        self.fast = fast_engines.FastSpeech(self.models_dir)
 
     def health(self) -> HealthResponsePayload:
         if self._engines_cache is None:
@@ -1175,7 +1175,13 @@ class VoiceEngineManager:
         engine_name = resolve_tts_engine(payload.model, payload.input)
         if engine_name == "piper":
             _require_fast_engine()
-            samples, sample_rate = self.fast.synthesize(payload.input, float(payload.speed))
+            # The voice names the language, because a chunk of a reply can lack diacritics.
+            language = payload.voice.strip().lower()
+            if language not in ("vi", "en"):
+                language = "vi" if contains_vietnamese(payload.input) else "en"
+            samples, sample_rate = self.fast.synthesize(
+                payload.input, float(payload.speed), language
+            )
             wav_bytes = encode_pcm16_wav(samples, sample_rate=sample_rate)
         elif engine_name == "vieneu":
             wav_bytes = self.synthesize_vieneu(

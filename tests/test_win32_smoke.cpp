@@ -4,6 +4,7 @@
 #include "win32/hotkeys.hpp"
 #include "win32/ollama_provider.hpp"
 #include "win32/openai_provider.hpp"
+#include "win32/pointer_target.hpp"
 #include "win32/screen_capture.hpp"
 #include "win32/screen_share.hpp"
 #include "win32/selection_capture.hpp"
@@ -440,7 +441,7 @@ TEST_CASE("voice turn stays silent until the gate opens and drops cancelled repl
   win32::VoiceTurnOptions turn;
   turn.voice.stt_base_url = server.base_url() + "/v1";
   turn.voice.tts_base_url = server.base_url() + "/v1";
-  turn.build_messages = [](const std::string& text) {
+  turn.build_messages = [](const std::string& text, core::SpeechLanguage) {
     core::ChatMessage message;
     message.content = text;
     return std::optional(std::vector<core::ChatMessage>{message});
@@ -520,6 +521,63 @@ TEST_CASE("voice turn stays silent until the gate opens and drops cancelled repl
     CHECK(clips == 0);
     CHECK_FALSE(result.played_audio);
   }
+}
+
+TEST_CASE("the text under the pointer is found by row, not by table column") {
+  using templlm::win32::OcrWord;
+  using templlm::win32::words_at;
+  const std::vector<OcrWord> words = {
+      {"41.7", 20, 100, 40, 20},           {"GB", 66, 100, 24, 20},   {"Program", 100, 100, 80, 20},
+      {"Files", 188, 100, 50, 20},         {"23.9", 20, 130, 40, 20}, {"GB", 66, 130, 24, 20},
+      {"$Recycle.Bin", 100, 130, 120, 20}, {"71", 600, 130, 20, 20},  {"%", 626, 130, 16, 20},
+  };
+  CHECK(words_at(words, 150, 141) == "23.9 GB $Recycle.Bin");
+  CHECK(words_at(words, 300, 141) == "23.9 GB $Recycle.Bin");
+  CHECK(words_at(words, 610, 141) == "71 %");
+  CHECK(words_at(words, 150, 110) == "41.7 GB Program Files");
+  CHECK(words_at(words, 150, 400).empty());
+  CHECK(words_at({}, 0, 0).empty());
+}
+
+TEST_CASE("Windows OCR reads words with their positions") {
+  using namespace templlm::win32;
+  constexpr int kWidth = 600;
+  constexpr int kHeight = 120;
+  BITMAPINFO info{};
+  info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  info.bmiHeader.biWidth = kWidth;
+  info.bmiHeader.biHeight = -kHeight;
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  void* bits = nullptr;
+  HDC dc = CreateCompatibleDC(nullptr);
+  HBITMAP bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+  REQUIRE(bitmap != nullptr);
+  HGDIOBJ old_bitmap = SelectObject(dc, bitmap);
+  HFONT font = CreateFontW(-32, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, L"Arial");
+  HGDIOBJ old_font = SelectObject(dc, font);
+  PatBlt(dc, 0, 0, kWidth, kHeight, WHITENESS);
+  TextOutW(dc, 20, 10, L"Program Files", 13);
+  TextOutW(dc, 20, 65, L"Recycle Bin", 11);
+  GdiFlush();
+  BgraImage image;
+  image.width = kWidth;
+  image.height = kHeight;
+  const auto* first = static_cast<const std::uint8_t*>(bits);
+  image.pixels.assign(first, first + kWidth * kHeight * 4);
+  SelectObject(dc, old_font);
+  SelectObject(dc, old_bitmap);
+  DeleteObject(font);
+  DeleteObject(bitmap);
+  DeleteDC(dc);
+
+  const auto words = recognize_words(image);
+  if (words.empty()) {
+    MESSAGE("Windows OCR has no language installed here; skipped.");
+    return;
+  }
+  CHECK(words_at(words, 60, 85) == "Recycle Bin");
+  CHECK(words_at(words, 60, 30) == "Program Files");
 }
 
 TEST_CASE("screen share keeps no frame once stopped") {

@@ -117,6 +117,8 @@ nlohmann::json build_chat_request(const GenerationRequest& request,
   };
   if (request.max_output_tokens)
     body["options"]["num_predict"] = request.max_output_tokens;
+  if (request.temperature)
+    body["options"]["temperature"] = *request.temperature;
   if (request.all_layers_on_gpu)
     body["options"]["num_gpu"] = 99; // more than any model has
   if (!request.keep_alive.empty())

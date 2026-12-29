@@ -1,9 +1,12 @@
-"""Low-latency Vietnamese engines for live conversation (sherpa-onnx, CPU only).
+"""Low-latency Vietnamese and English engines for live conversation (sherpa-onnx, CPU only).
 
-STT: Zipformer transducer trained on ~70k hours of Vietnamese (Apache-2.0).
-TTS: Piper "vais1000" VITS voice (MIT voices, VAIS-1000 dataset CC BY 4.0).
+Vietnamese STT: Zipformer transducer trained on ~70k hours of Vietnamese (Apache-2.0).
+English STT:    NVIDIA Parakeet TDT 110M (CC BY 4.0).
+Vietnamese TTS: Piper "vais1000" VITS voice (MIT voices, VAIS-1000 dataset CC BY 4.0).
+English TTS:    Piper "ljspeech" VITS voice (LJ Speech dataset, public domain).
 
-Both answer in roughly 0.1-0.3 s on a laptop CPU, which leaves the GPU free for the LLM.
+There is no small model that hears both languages well, so each utterance goes through both
+recognizers and `is_english` picks the transcript. They answer in roughly 0.1-0.3 s on a laptop CPU, which leaves the GPU free for the LLM.
 """
 
 from __future__ import annotations
@@ -12,19 +15,24 @@ import hashlib
 import importlib.util
 import logging
 import os
+import re
 import shutil
 import tarfile
 import tempfile
 import threading
+import unicodedata
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Tuple
+from typing import Any, Dict, Tuple
 
 LOGGER = logging.getLogger("templlm.voice")
 
 _RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 STT_DIR = "sherpa-onnx-zipformer-vi-int8-2025-04-20"
 TTS_DIR = "vits-piper-vi_VN-vais1000-medium"
+EN_STT_DIR = "sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8"
+EN_TTS_DIR = "vits-piper-en_US-ljspeech-medium"
 ARCHIVES = {
     STT_DIR: (f"{_RELEASES}/asr-models/{STT_DIR}.tar.bz2", "48d0fdc9b3515eb9b00c4dfec2883207ee5ebe5c95b1959e7afce87fc3391938"),
     TTS_DIR: (f"{_RELEASES}/tts-models/{TTS_DIR}.tar.bz2", "fa1367710767d36ed5cf13b4a449e20c35ffd12791c2e47c2e64142bfa55551a"),
@@ -72,32 +80,63 @@ def _one(directory: Path, pattern: str) -> str:
     return str(matches[0])
 
 
-class FastVietnamese:
-    """Lazily loaded STT + TTS pair. Decoding is serialized per engine."""
+_SYLLABLE_RE = re.compile(
+    r"(ngh|ng|nh|ph|th|tr|ch|gh|gi|kh|qu|[bcdghklmnpqrstvx])?[aeiouy]{1,3}(ch|nh|ng|[cmnpt])?"
+)
+
+
+def _fold(word: str) -> str:
+    """Lower-case a word and drop its Vietnamese diacritics."""
+    decomposed = unicodedata.normalize("NFD", word.lower().replace("đ", "d").replace("Đ", "d"))
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+def is_english(vi_text: str, vi_score: float, en_text: str, en_score: float) -> bool:
+    """Choose between the transcripts of one utterance; scores are mean token log-probabilities.
+
+    Confidence alone is close to enough. The Vietnamese transcript adds a second opinion: on English
+    speech it is full of words that are not Vietnamese syllables, on Vietnamese speech of accents.
+    """
+    if not en_text or not vi_text:
+        return bool(en_text)
+    words = vi_text.split()
+    foreign = sum(1 for w in words if not _SYLLABLE_RE.fullmatch(_fold(w))) / len(words)
+    accented = sum(1 for w in words if _fold(w) != w.lower()) / len(words)
+    return en_score - vi_score + 0.5 * foreign - 0.5 * accented + 0.1 > 0
+
+
+class FastSpeech:
+    """Vietnamese and English STT + TTS. Decoding is serialized per engine.
+
+    Vietnamese loads on first use. English joins in once `warm_up` has loaded it, so a slow or
+    failed download of the English models never holds back a Vietnamese conversation.
+    """
 
     def __init__(self, models_dir: Path) -> None:
         self._models_dir = models_dir
-        self._stt: Any = None
-        self._tts: Any = None
-        self._stt_lock = threading.Lock()
+        self._stt: Dict[str, Any] = {}
+        self._tts: Dict[str, Any] = {}
+        self._stt_locks = {"vi": threading.Lock(), "en": threading.Lock()}
         self._tts_lock = threading.Lock()
+        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="stt-en")
 
-    def _load_stt(self) -> Any:
+    def _load_stt(self, language: str) -> Any:
         import sherpa_onnx  # type: ignore[import-not-found]
 
-        path = ensure_model(self._models_dir, STT_DIR)
+        path = ensure_model(self._models_dir, STT_DIR if language == "vi" else EN_STT_DIR)
         return sherpa_onnx.OfflineRecognizer.from_transducer(
             encoder=_one(path, "encoder*.onnx"),
             decoder=_one(path, "decoder*.onnx"),
             joiner=_one(path, "joiner*.onnx"),
             tokens=str(path / "tokens.txt"),
             num_threads=_threads(),
+            model_type="" if language == "vi" else "nemo_transducer",
         )
 
-    def _load_tts(self) -> Any:
+    def _load_tts(self, language: str) -> Any:
         import sherpa_onnx  # type: ignore[import-not-found]
 
-        path = ensure_model(self._models_dir, TTS_DIR)
+        path = ensure_model(self._models_dir, TTS_DIR if language == "vi" else EN_TTS_DIR)
         vits = sherpa_onnx.OfflineTtsVitsModelConfig(
             model=_one(path, "*.onnx"),
             tokens=str(path / "tokens.txt"),
@@ -110,24 +149,54 @@ class FastVietnamese:
         )
 
     def warm_up(self) -> None:
-        """Load both engines and run them once, so the first real turn is already fast."""
-        samples, rate = self.synthesize("Xin chào bạn.", 1.0)
+        """Load the engines and run them once, so the first real turn is already fast."""
+        samples, rate = self.synthesize("Xin chào bạn.", 1.0, "vi")
         self.transcribe(samples, rate)
+        try:
+            tts = self._load_tts("en")
+            audio = tts.generate("Hello there.", sid=0, speed=1.0)
+            stt = self._load_stt("en")
+            self._decode(stt, audio.samples, audio.sample_rate)
+        except Exception as exc:
+            LOGGER.warning("English live models are unavailable, Vietnamese only: %s", exc)
+            return
+        self._tts["en"] = tts
+        self._stt["en"] = stt
+
+    @staticmethod
+    def _decode(engine: Any, samples: Any, sample_rate: int) -> Tuple[str, float]:
+        stream = engine.create_stream()
+        stream.accept_waveform(sample_rate, samples)
+        engine.decode_stream(stream)
+        result = stream.result
+        scores = list(getattr(result, "ys_log_probs", None) or [])
+        return result.text.strip(), (sum(scores) / len(scores) if scores else 0.0)
+
+    def _recognize(self, language: str, samples: Any, sample_rate: int) -> Tuple[str, float]:
+        with self._stt_locks[language]:
+            if language not in self._stt:
+                self._stt[language] = self._load_stt(language)
+            return self._decode(self._stt[language], samples, sample_rate)
 
     def transcribe(self, samples: Any, sample_rate: int = SAMPLE_RATE) -> str:
-        with self._stt_lock:
-            if self._stt is None:
-                self._stt = self._load_stt()
-            stream = self._stt.create_stream()
-            stream.accept_waveform(sample_rate, samples)
-            self._stt.decode_stream(stream)
-            text = stream.result.text
+        english = None
+        if "en" in self._stt:
+            english = self._pool.submit(self._recognize, "en", samples, sample_rate)
+        vi_text, vi_score = self._recognize("vi", samples, sample_rate)
+        if english is not None:
+            en_text, en_score = english.result()
+            if is_english(vi_text, vi_score, en_text, en_score):
+                return en_text
+            if not en_text and vi_text.lower() == "ừ":
+                return ""  # what the Vietnamese model makes of fan noise and key clicks
         # The model emits unpunctuated upper case; LLMs read lower case far better.
-        return text.strip().lower()
+        return vi_text.lower()
 
-    def synthesize(self, text: str, speed: float) -> Tuple[Any, int]:
+    def synthesize(self, text: str, speed: float, language: str = "vi") -> Tuple[Any, int]:
         with self._tts_lock:
-            if self._tts is None:
-                self._tts = self._load_tts()
-            audio = self._tts.generate(text, sid=0, speed=speed)
+            if language not in self._tts:
+                language = "vi"
+            if language not in self._tts:
+                self._tts[language] = self._load_tts(language)
+            audio = self._tts[language].generate(text, sid=0, speed=speed)
         return audio.samples, audio.sample_rate

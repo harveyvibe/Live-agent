@@ -7,11 +7,14 @@
 #include "win32/credentials.hpp"
 #include "win32/ollama_provider.hpp"
 #include "win32/openai_provider.hpp"
+#include "win32/pointer_target.hpp"
 #include "win32/voice_turn.hpp"
 #include "win32/winhttp_client.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <fstream>
+#include <future>
 #include <objidl.h>
 #include <windowsx.h>
 
@@ -31,6 +34,8 @@ constexpr std::uint32_t kLiveContextTokens = 4096;
 constexpr std::uint32_t kLiveReplyTokens = 220;
 constexpr std::uint32_t kScreenIntervalMs = 2000;
 constexpr std::uint32_t kScreenMaxEdge = 1024;
+constexpr double kLiveTemperature = 0.3; // the small live model rambles at its default of 1.0
+constexpr int kMaxFailuresInARow = 4;
 
 using ChatResult = core::Result<core::ChatMessage, core::ProviderError>;
 
@@ -42,6 +47,25 @@ core::ChatMessage user_message(std::string text, const std::string& frame) {
     message.images = std::vector<std::string>{frame};
   return message;
 }
+
+// Timings and errors of the latest session, to tell a deaf microphone from a stuck model. It never
+// contains what was said.
+class SessionLog {
+public:
+  SessionLog() : out_(win32::app_config_dir() / L"voice-session.log", std::ios::trunc) {}
+  void write(const std::string& line) {
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    char stamp[16];
+    std::snprintf(stamp, sizeof(stamp), "%02u:%02u:%02u.%03u ", static_cast<unsigned>(t.wHour),
+                  static_cast<unsigned>(t.wMinute), static_cast<unsigned>(t.wSecond),
+                  static_cast<unsigned>(t.wMilliseconds));
+    out_ << stamp << line << std::endl;
+  }
+
+private:
+  std::ofstream out_;
+};
 
 enum VoiceBarMsg : UINT {
   kMsgVoiceState = WM_APP + 101,
@@ -384,6 +408,7 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     request.max_output_tokens = max_tokens;
     request.all_layers_on_gpu = all_layers_on_gpu;
     request.keep_alive = "30m"; // reloading takes about 20 s
+    request.temperature = kLiveTemperature;
     return provider.value().stream_chat(request, cancel, on_event, {});
   };
   auto system_messages = [&]() {
@@ -511,12 +536,31 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     win32::PlaybackGate gate;
     core::CancellationToken cancel;
     win32::VoiceTurnResult result;
+    std::string message; // the transcript plus its context, as the model received it
     std::thread worker;
     ~Attempt() {
       cancel.cancel();
       if (worker.joinable())
         worker.join();
     }
+  };
+
+  SessionLog log;
+  log.write("session started, live model " + std::string(use_live_model ? "on" : "off"));
+  std::optional<core::SpeechLanguage> language;
+  int failures = 0;
+  // Most failures pass (a headset reconnects, a server restarts), so the conversation goes on by
+  // itself and only stops when they keep coming.
+  auto recover_from = [&](const std::string& error) {
+    log.write("error: " + error);
+    update_ui_state(VoiceBarState::Error, error);
+    if (++failures >= kMaxFailuresInARow) {
+      failures = 0;
+      paused_.store(true, std::memory_order_release);
+      return;
+    }
+    for (int i = 0; i < 60 && !session_cancel.is_cancelled(); ++i)
+      Sleep(25);
   };
 
   // 5. Hands-free continuous conversation loop (incognito RAM-only history).
@@ -549,13 +593,24 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
       turn.voice = vcfg;
       turn.api_key = voice_api_key;
       turn.eager_first_clause = vcfg.live_mode;
+      turn.previous_language = language;
+      // Read while the speech is being transcribed, so that it costs no extra time.
+      std::shared_future<win32::PointerTarget> pointer;
+      if (!frame.empty())
+        pointer = std::async(std::launch::async, win32::read_pointer_target).share();
       turn.build_messages =
-          [&history,
-           frame](const std::string& text) -> std::optional<std::vector<core::ChatMessage>> {
+          [&history, frame, pointer, self, previous = language](
+              const std::string& text,
+              core::SpeechLanguage spoken) -> std::optional<std::vector<core::ChatMessage>> {
         if (text.empty())
           return std::nullopt;
+        win32::PointerTarget target;
+        if (pointer.valid())
+          target = pointer.get();
+        self->message =
+            core::voice::with_turn_context(text, spoken, previous, target.text, target.window);
         auto messages = history;
-        messages.push_back(user_message(text, frame));
+        messages.push_back(user_message(self->message, frame));
         return messages;
       };
       if (use_live_model) {
@@ -641,15 +696,18 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     if (turn_cancel.is_cancelled())
       continue;
     if (!rec) {
-      update_ui_state(VoiceBarState::Error, rec.error());
-      paused_.store(true, std::memory_order_release);
+      recover_from(rec.error());
       continue;
     }
     if (!rec.value().speech_detected || rec.value().samples.empty()) {
+      log.write(rec.value().has_signal ? "no speech" : "no signal from the microphone");
+      if (!rec.value().has_signal)
+        recover_from("Mic không có tín hiệu");
       continue;
     }
 
     // --- Answer ---
+    log.write("heard " + std::to_string(rec.value().samples.size() / 16) + " ms");
     if (!attempt)
       begin_attempt(std::move(rec.value().samples));
     update_ui_state(VoiceBarState::Thinking, "Đang nghĩ...");
@@ -672,12 +730,17 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
 
     const auto& result = attempt->result;
     if (!result.error.empty()) {
-      update_ui_state(VoiceBarState::Error, result.error);
-      paused_.store(true, std::memory_order_release);
+      recover_from(result.error);
       continue;
     }
-    if (result.user_text.empty())
+    failures = 0;
+    if (result.user_text.empty()) {
+      log.write("nothing intelligible");
       continue;
+    }
+    language = result.language;
+    log.write(std::string("answered in ") +
+              (language == core::SpeechLanguage::English ? "English" : "Vietnamese"));
 
     // Brief cancellable cooldown so that the echo of the reply's tail does not trigger the VAD.
     for (int i = 0; result.played_audio && i < 10 && !session_cancel.is_cancelled() &&
@@ -687,7 +750,7 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     }
 
     // Commit the turn to bounded in-RAM history. Screen frames are never kept.
-    history.push_back(user_message(result.user_text, {}));
+    history.push_back(user_message(attempt->message, {}));
     core::ChatMessage reply_msg;
     reply_msg.role = core::ChatRole::Assistant;
     reply_msg.content = result.reply;

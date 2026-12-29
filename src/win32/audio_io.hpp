@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/endpointer.hpp"
 #include "core/http_client.hpp"
 #include "core/result.hpp"
 
@@ -14,8 +15,8 @@ namespace templlm::win32 {
 struct VadOptions {
   std::uint32_t sample_rate = 16000;
   std::uint32_t silence_ms = 900;
-  std::uint32_t min_speech_ms = 250;
-  std::uint32_t max_record_ms = 30000;
+  std::uint32_t min_speech_ms = 150;   // anything shorter is a click, and is ignored
+  std::uint32_t max_record_ms = 30000; // longest utterance, and longest wait for one
   double energy_threshold = 0.015;
   std::uint32_t pre_roll_ms = 300;
   // When non-zero, on_pause fires once per pause of this length and on_resume if speech continues.
@@ -29,10 +30,12 @@ struct RecordedAudio {
   std::vector<std::int16_t> samples;
   std::uint32_t sample_rate = 16000;
   bool speech_detected = false;
+  bool has_signal = false; // false when the device delivered nothing but digital silence
 };
 
 // Records a single voice utterance from the default Windows audio input device
-// using energy-based VAD with pre-roll buffering and cancellation support.
+// using energy-based VAD that adapts to background noise, with pre-roll buffering and cancellation
+// support.
 class AudioRecorder {
 public:
   AudioRecorder() = default;
@@ -45,6 +48,9 @@ public:
   record_utterance(const VadOptions& opts, const core::CancellationToken& cancel,
                    const std::function<void(float)>& on_level = {},
                    const std::function<void()>& on_speech_start = {});
+
+private:
+  core::voice::SpeechGate gate_; // the noise level learned in one turn helps the next
 };
 
 // Lightweight background microphone monitor that fires a callback when sustained

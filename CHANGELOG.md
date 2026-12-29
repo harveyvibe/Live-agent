@@ -1,5 +1,17 @@
 # Changelog
 
+## v0.12.0
+
+- Live voice mode understands and speaks English as well as Vietnamese, and you can switch between turns. It used to force English speech through a Vietnamese-only recognizer, so the model answered nonsense. The two English models (about 170 MB) download in the background the first time live mode starts; `scripts/setup-voice.ps1` fetches them too.
+- Fixed voice chat going deaf after a while:
+  - Fan noise above the microphone threshold kept a turn open for up to 30 seconds. The threshold now follows the background noise.
+  - A mouse click or knock was taken for the start of a sentence and held the turn open. It is now dropped.
+  - A microphone or speaker that stops responding, for example after a headset is unplugged, is reopened instead of being waited on forever.
+  - After an error the conversation continues by itself; it stops only after four failures in a row.
+- Fixed replies to noise nobody said: the Vietnamese recognizer hears "ừ" in fan noise and key clicks.
+- While the screen is shared, the model is told the text and window title under the mouse pointer, so "can I delete this?" refers to the item you point at. The text is read on this computer with Windows OCR and goes to the same model as the shared screen.
+- Voice sessions write their timings and errors, never what was said, to `%APPDATA%\com.templlm.app\voice-session.log`.
+
 ## v0.11.1
 
 - Fixed voice chat in the portable ZIP and the installer: neither included the voice server, so it could not start. Both now ship `voice/` and `scripts/setup-voice.ps1`; run that script once to install the speech engines.
