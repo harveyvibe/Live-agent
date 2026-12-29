@@ -2,6 +2,7 @@
 
 #include <cstring>
 #include <dwmapi.h>
+#include <utility>
 
 #ifndef DWMWA_CLOAKED
 #define DWMWA_CLOAKED 14
@@ -98,37 +99,25 @@ std::vector<WindowChoice> list_context_windows() {
   return ctx.list;
 }
 
-core::Result<CapturedImage> capture_context_window(HWND hwnd, DWORD expected_pid) {
-  if (hwnd == nullptr || !IsWindow(hwnd)) {
-    return core::Result<CapturedImage>::err("The selected window is no longer open.");
-  }
-  DWORD pid = 0;
-  GetWindowThreadProcessId(hwnd, &pid);
-  if (pid == 0 || pid != expected_pid) {
-    return core::Result<CapturedImage>::err(
-        "The selected window changed. Refresh the window list.");
-  }
-
-  RestoreMinimizedGuard guard(hwnd);
-
+core::Result<BgraImage> capture_window_pixels(HWND hwnd) {
   RECT rc{};
   if (!GetWindowRect(hwnd, &rc)) {
-    return core::Result<CapturedImage>::err("Could not read window bounds.");
+    return core::Result<BgraImage>::err("Could not read window bounds.");
   }
   const int width = rc.right - rc.left;
   const int height = rc.bottom - rc.top;
   if (width <= 0 || height <= 0) {
-    return core::Result<CapturedImage>::err("The selected window has empty dimensions.");
+    return core::Result<BgraImage>::err("The selected window has empty dimensions.");
   }
 
   HDC win_dc = GetDC(nullptr);
   if (!win_dc) {
-    return core::Result<CapturedImage>::err("Could not acquire device context for window capture.");
+    return core::Result<BgraImage>::err("Could not acquire device context for window capture.");
   }
   HDC mem_dc = CreateCompatibleDC(win_dc);
   if (!mem_dc) {
     ReleaseDC(nullptr, win_dc);
-    return core::Result<CapturedImage>::err("Could not create memory DC for window capture.");
+    return core::Result<BgraImage>::err("Could not create memory DC for window capture.");
   }
 
   BITMAPINFO bmi{};
@@ -144,7 +133,7 @@ core::Result<CapturedImage> capture_context_window(HWND hwnd, DWORD expected_pid
   if (!dib || !bits) {
     DeleteDC(mem_dc);
     ReleaseDC(nullptr, win_dc);
-    return core::Result<CapturedImage>::err("Could not allocate window capture bitmap.");
+    return core::Result<BgraImage>::err("Could not allocate window capture bitmap.");
   }
 
   HGDIOBJ old_obj = SelectObject(mem_dc, dib);
@@ -174,10 +163,29 @@ core::Result<CapturedImage> capture_context_window(HWND hwnd, DWORD expected_pid
   ReleaseDC(nullptr, win_dc);
 
   if (!ok) {
-    return core::Result<CapturedImage>::err(
+    return core::Result<BgraImage>::err(
         "Could not capture the selected window (it may be protected or unresponsive).");
   }
-  return finalize_captured_image(img);
+  return core::Result<BgraImage>::ok(std::move(img));
+}
+
+core::Result<CapturedImage> capture_context_window(HWND hwnd, DWORD expected_pid) {
+  if (hwnd == nullptr || !IsWindow(hwnd)) {
+    return core::Result<CapturedImage>::err("The selected window is no longer open.");
+  }
+  DWORD pid = 0;
+  GetWindowThreadProcessId(hwnd, &pid);
+  if (pid == 0 || pid != expected_pid) {
+    return core::Result<CapturedImage>::err(
+        "The selected window changed. Refresh the window list.");
+  }
+
+  RestoreMinimizedGuard guard(hwnd);
+
+  auto pixels = capture_window_pixels(hwnd);
+  if (!pixels)
+    return core::Result<CapturedImage>::err(pixels.error());
+  return finalize_captured_image(pixels.value());
 }
 
 } // namespace templlm::win32

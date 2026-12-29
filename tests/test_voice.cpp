@@ -1,4 +1,5 @@
 #include "core/prompt.hpp"
+#include "core/utf8.hpp"
 #include "core/voice.hpp"
 
 #include <atomic>
@@ -234,6 +235,37 @@ TEST_CASE("with_turn_context names the pointer target and the reply language") {
   CHECK(pointed.find("The mouse pointer is on \"README\". ") != std::string::npos);
   CHECK(pointed.ends_with("(Reply in English.)"));
   CHECK(with_turn_context("this", en, en, std::string(5000, 'x'), "").size() < 400u);
+}
+
+TEST_CASE("screen_note hands over the text of the window") {
+  using voice::screen_note;
+  CHECK(screen_note("Messenger", " \n").empty());
+  const auto note = screen_note("Messenger", "Lan: đi Đà Lạt nhé");
+  CHECK(note.find("\"Messenger\"") != std::string::npos);
+  CHECK(note.find("Lan: đi Đà Lạt nhé\n]") != std::string::npos);
+
+  std::string chat = "first line";
+  for (int i = 0; i < 2000; ++i)
+    chat += "\nđấy là dòng " + std::to_string(i);
+  for (const auto& text : {chat, std::string(1, 'a') + [] {
+                             std::string unbroken;
+                             for (int i = 0; i < 4000; ++i)
+                               unbroken += "đ";
+                             return unbroken;
+                           }()}) {
+    const auto cut = screen_note("", text);
+    CHECK(cut.size() < 4300u);
+    CHECK(utf8::is_valid(cut));
+  }
+  CHECK(screen_note("", chat).find("first line") != std::string::npos);
+  CHECK(screen_note("", chat).find("dòng 1999\n]") != std::string::npos);
+}
+
+TEST_CASE("asks_about_picture tells a picture from the screen") {
+  CHECK(voice::asks_about_picture("trong hình có gì"));
+  CHECK(voice::asks_about_picture("What color is it?"));
+  CHECK_FALSE(voice::asks_about_picture("đọc màn hình cho mình"));
+  CHECK_FALSE(voice::asks_about_picture("tóm tắt đoạn chat này"));
 }
 
 TEST_CASE("encode_wav_pcm16 produces valid RIFF WAVE header and payload") {

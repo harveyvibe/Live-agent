@@ -5,7 +5,7 @@
 !include "LogicLib.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.12.2"
+  !define APP_VERSION "0.12.3"
 !endif
 
 !ifndef EXE_PATH

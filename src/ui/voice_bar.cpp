@@ -8,6 +8,7 @@
 #include "win32/ollama_provider.hpp"
 #include "win32/openai_provider.hpp"
 #include "win32/pointer_target.hpp"
+#include "win32/screen_text.hpp"
 #include "win32/voice_turn.hpp"
 #include "win32/winhttp_client.hpp"
 
@@ -35,6 +36,8 @@ constexpr std::uint32_t kLiveReplyTokens = 220;
 constexpr std::uint32_t kScreenIntervalMs = 2000;
 constexpr std::uint32_t kScreenMaxEdge = 1024;
 constexpr const char* kMicMutedText = "Mic tắt, bấm để bật";
+constexpr std::size_t kEnoughScreenText = 300; // shorter means the window is mostly a picture
+constexpr ULONGLONG kScreenTextFreshMs = 3000;
 constexpr double kLiveTemperature = 0.3; // the small live model rambles at its default of 1.0
 constexpr int kMaxFailuresInARow = 4;
 constexpr ULONGLONG kMicMuteCheckMs = 1000;
@@ -414,7 +417,7 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     request.context_tokens = kLiveContextTokens;
     request.max_output_tokens = max_tokens;
     request.all_layers_on_gpu = all_layers_on_gpu;
-    request.keep_alive = "30m"; // reloading takes about 20 s
+    request.keep_alive = "5m"; // reloading takes about 20 s
     request.temperature = kLiveTemperature;
     return provider.value().stream_chat(request, cancel, on_event, {});
   };
@@ -621,7 +624,18 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
       turn_cancel_ = turn_cancel;
     }
 
-    std::string frame; // screen as it was when the user started talking
+    std::string frame;                           // screen as it was when the user started talking
+    std::shared_future<std::string> screen_note; // the same as text
+    ULONGLONG screen_read_at = 0;
+    std::vector<std::shared_future<std::string>> outdated_notes; // their destructors may wait
+    // The live model shrinks a screenshot until no text is legible, and takes long to do so. It
+    // gets the text instead, and the picture only when that is what the question needs.
+    auto screen_message = [use_live_model](const std::string& note, const std::string& text,
+                                           const std::string& picture) {
+      const bool picture_needed = !use_live_model || note.size() < kEnoughScreenText ||
+                                  core::voice::asks_about_picture(text);
+      return user_message(note + text, picture_needed ? picture : std::string());
+    };
     std::vector<std::unique_ptr<Attempt>> abandoned;
     std::unique_ptr<Attempt> attempt;
     std::unique_ptr<Attempt> prefill;
@@ -641,7 +655,8 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
       if (!frame.empty())
         pointer = std::async(std::launch::async, win32::read_pointer_target).share();
       turn.build_messages =
-          [&history, frame, pointer, self, previous = language](
+          [&history, &screen_message, frame, note = screen_note, pointer, self,
+           previous = language](
               const std::string& text,
               core::SpeechLanguage spoken) -> std::optional<std::vector<core::ChatMessage>> {
         if (text.empty())
@@ -652,13 +667,14 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
         self->message =
             core::voice::with_turn_context(text, spoken, previous, target.text, target.window);
         auto messages = history;
-        messages.push_back(user_message(self->message, frame));
+        messages.push_back(
+            screen_message(note.valid() ? note.get() : std::string(), self->message, frame));
         return messages;
       };
       if (use_live_model) {
-        turn.warm_up = [&, frame](const core::CancellationToken& cancel) {
+        turn.warm_up = [&, frame, note = screen_note](const core::CancellationToken& cancel) {
           auto messages = history;
-          messages.push_back(user_message({}, frame));
+          messages.push_back(screen_message(note.valid() ? note.get() : std::string(), {}, frame));
           (void)live_chat(std::move(messages), 1, cancel, {});
         };
       }
@@ -727,6 +743,16 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
         },
         [&] {
           frame = screen_.latest();
+          if (screen_.active() &&
+              (!screen_note.valid() || GetTickCount64() - screen_read_at > kScreenTextFreshMs)) {
+            if (screen_note.valid())
+              outdated_notes.push_back(screen_note);
+            screen_read_at = GetTickCount64();
+            screen_note = std::async(std::launch::async, [] {
+                            const auto seen = win32::read_screen_text();
+                            return core::voice::screen_note(seen.window, seen.text);
+                          }).share();
+          }
           if (!use_live_model)
             return;
           // While the user is still talking, wake the GPU and let the model take in the previous
@@ -734,9 +760,10 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
           prefill = std::make_unique<Attempt>();
           Attempt* self = prefill.get();
           turn_cancel.on_cancel([cancel = self->cancel] { cancel.cancel(); });
-          self->worker = std::thread([&, self] {
+          self->worker = std::thread([&, self, note = screen_note] {
             auto messages = history;
-            messages.push_back(user_message({}, frame));
+            messages.push_back(
+                screen_message(note.valid() ? note.get() : std::string(), {}, frame));
             (void)live_chat(std::move(messages), 1, self->cancel, {});
           });
         });
