@@ -66,6 +66,20 @@ class TestFastEngines(unittest.TestCase):
             with self.assertRaises(server.EngineUnavailableError):
                 manager.synthesize_speech(payload)
 
+    def test_every_live_model_can_be_downloaded(self) -> None:
+        # Models already on disk hide a missing entry, so ask with an empty folder.
+        engines = server.fast_engines
+        with tempfile.TemporaryDirectory() as tmp:
+            fast = engines.FastSpeech(Path(tmp))
+            with mock.patch.dict("sys.modules", {"sherpa_onnx": mock.MagicMock()}):
+                for load in (fast._load_stt, fast._load_tts):
+                    for language in ("vi", "en"):
+                        with mock.patch.object(
+                            engines.urllib.request, "urlopen", return_value=io.BytesIO(b"junk")
+                        ):
+                            with self.assertRaisesRegex(RuntimeError, "Checksum mismatch"):
+                                load(language)
+
     def test_download_with_wrong_checksum_leaves_nothing_behind(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.object(
