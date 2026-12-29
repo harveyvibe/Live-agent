@@ -374,6 +374,17 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
   const core::VoiceConfig vcfg =
       cfg.voice.live_mode ? core::voice::live_profile(cfg.voice) : cfg.voice;
 
+  SessionLog log;
+  // Ollama needs 12 s or more before it answers, so it starts while the sidecar does.
+  std::future<void> ollama_start;
+  if (vcfg.live_mode && !vcfg.live_model.empty()) {
+    ollama_start = std::async(std::launch::async, [url = cfg.ollama_base_url, session_cancel] {
+      win32::WinHttpClient http;
+      if (auto provider = win32::OllamaProvider::create(http, url))
+        provider.value().start_local_server(session_cancel);
+    });
+  }
+
   // 1. Lazily ensure local Python voice sidecar is running if local URLs are configured.
   const bool uses_local_stt = win32::VoiceSidecar::is_local_url(vcfg.stt_base_url);
   const bool uses_local_tts = win32::VoiceSidecar::is_local_url(vcfg.tts_base_url);
@@ -389,6 +400,7 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     if (session_cancel.is_cancelled())
       return;
     if (!ready) {
+      log.write("voice sidecar failed: " + ready.error());
       update_ui_state(VoiceBarState::Error, ready.error());
       return;
     }
@@ -431,15 +443,29 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     }
     return out;
   };
+  std::string live_error;
   if (!live_model.empty()) {
+    update_ui_state(VoiceBarState::Connecting, "Khởi động Ollama...");
+    ollama_start.wait();
+    if (session_cancel.is_cancelled())
+      return;
     update_ui_state(VoiceBarState::Connecting, "Nạp model live...");
+    log.write("loading live model " + live_model);
+    auto load = [&](std::vector<core::ChatMessage> messages) {
+      auto loaded = live_chat(std::move(messages), 1, session_cancel, {});
+      if (!loaded && !session_cancel.is_cancelled()) {
+        live_error = loaded.error().user_message();
+        log.write("live model failed to load: " + live_error);
+      }
+      return loaded.is_ok();
+    };
     // Loads the weights and leaves the system prompt in the model's cache.
     auto warm = system_messages();
     warm.push_back(user_message("Xin chào", {}));
-    use_live_model = live_chat(warm, 1, session_cancel, {}).is_ok();
+    use_live_model = load(warm);
     if (!use_live_model && !session_cancel.is_cancelled()) {
       all_layers_on_gpu = false; // not enough free VRAM: let Ollama decide what fits
-      use_live_model = live_chat(std::move(warm), 1, session_cancel, {}).is_ok();
+      use_live_model = load(std::move(warm));
     }
     if (session_cancel.is_cancelled())
       return;
@@ -459,7 +485,7 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
   if (!use_live_model && !snap.effective_model.has_value()) {
     update_ui_state(VoiceBarState::Error, live_model.empty()
                                               ? "Chưa chọn model trong Settings"
-                                              : "Chưa có model live: ollama pull " + live_model);
+                                              : "Không nạp được model live: " + live_error);
     return;
   }
   if (antigravity) {
@@ -555,8 +581,12 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     }
   };
 
-  SessionLog log;
   log.write("session started, live model " + std::string(use_live_model ? "on" : "off"));
+  // Another model answering in place of the live one must not go unnoticed.
+  const std::string listening_text =
+      live_model.empty() || use_live_model
+          ? "Đang nghe..."
+          : "Lỗi model live, đang dùng " + *snap.effective_model + "...";
   std::optional<core::SpeechLanguage> language;
   int failures = 0;
   mic_muted_.store(false);
@@ -570,7 +600,7 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     if (muted == mic_muted_.exchange(muted))
       return;
     log.write(muted ? "microphone muted in Windows" : "microphone unmuted");
-    update_ui_state(VoiceBarState::Listening, muted ? kMicMutedText : "Đang nghe...");
+    update_ui_state(VoiceBarState::Listening, muted ? kMicMutedText : listening_text);
   };
   // True when the microphone hears sound but Windows has handed over nothing but silence since the
   // session started or the microphone was unmuted. A noise-suppressing microphone also sends
@@ -714,7 +744,7 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     };
 
     // --- Listen ---
-    update_ui_state(VoiceBarState::Listening, mic_muted_.load() ? kMicMutedText : "Đang nghe...");
+    update_ui_state(VoiceBarState::Listening, mic_muted_.load() ? kMicMutedText : listening_text);
     win32::VadOptions vad;
     vad.sample_rate = 16000;
     vad.silence_ms = vcfg.vad_silence_ms;

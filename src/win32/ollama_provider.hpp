@@ -19,6 +19,10 @@ public:
   [[nodiscard]] static core::Result<OllamaProvider, core::ProviderError>
   create(core::HttpClient& http, std::string_view base_url, core::TimingTrace trace = {});
 
+  // Starts the installed Ollama if the base URL is its default address and nothing answers there,
+  // and waits until it does. Requests do this themselves; calling it early only saves time.
+  void start_local_server(const core::CancellationToken& cancellation);
+
   [[nodiscard]] const std::string& base_url() const noexcept { return base_url_; }
 
   [[nodiscard]] core::Result<std::vector<core::ModelInfo>, core::ProviderError>
