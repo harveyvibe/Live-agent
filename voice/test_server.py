@@ -34,6 +34,26 @@ class TestFastEngines(unittest.TestCase):
         self.assertEqual(server.resolve_tts_engine("piper", "Paris."), "piper")
         self.assertEqual(server.resolve_tts_engine("piper", "Xin chào"), "piper")
 
+    def test_transcript_language_choice(self) -> None:
+        # Real output of both recognizers, (Vietnamese, English), for the same clip.
+        choose = server.fast_engines.is_english
+        self.assertTrue(choose("ALÔ HI YOUTUBE", -0.40, "Hello, how are you today?", -0.07))
+        self.assertTrue(choose("AI DLIC REXIT POBIN", -0.50, "Can I do it to recycle bin?", -0.11))
+        self.assertTrue(choose("", 0.0, "Stop.", -0.23))
+        self.assertFalse(choose("CÁI NÀY CÓ XÓA ĐƯỢC KHÔNG", -0.29, "Bye, it got to come.", -0.56))
+        self.assertFalse(choose("HƯ", -0.48, "Huh?", -0.30))
+        self.assertFalse(choose("XIN CHÀO BẠN", -0.18, "", 0.0))
+
+    def test_noise_is_not_a_yes(self) -> None:
+        fast = server.fast_engines.FastSpeech(Path("."))
+        heard = {"vi": ("Ừ", -0.05), "en": ("", 0.0)}
+        with mock.patch.object(fast, "_recognize", side_effect=lambda lang, *_: heard[lang]):
+            self.assertEqual(fast.transcribe([]), "ừ")  # no second opinion yet
+            fast._stt["en"] = object()
+            self.assertEqual(fast.transcribe([]), "")
+            heard["en"] = ("Huh?", -0.30)
+            self.assertEqual(fast.transcribe([]), "ừ")
+
     def test_only_zipformer_selects_the_fast_stt(self) -> None:
         self.assertTrue(server.is_fast_stt_model(" Zipformer "))
         for model in (None, "", "auto", "small", "whisper-1"):

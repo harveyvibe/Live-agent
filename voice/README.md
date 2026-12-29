@@ -30,16 +30,18 @@ An open-source, **CPU ONNX (torch-free)** Python voice sidecar for **TempLLM** i
                                                                +--------------------+
 ```
 
-### Live mode engines (Vietnamese)
+### Live mode engines (Vietnamese and English)
 
-Live mode uses two smaller engines through [`sherpa-onnx`](https://github.com/k2-fsa/sherpa-onnx), both on the CPU so the GPU stays free for the LLM:
+Live mode uses smaller engines through [`sherpa-onnx`](https://github.com/k2-fsa/sherpa-onnx), all on the CPU so the GPU stays free for the LLM:
 
 | Request | Engine | Licence |
 | --- | --- | --- |
-| `model=zipformer` (STT) | `sherpa-onnx-zipformer-vi-int8-2025-04-20` | Apache-2.0 |
-| `model=piper` (TTS) | Piper `vi_VN-vais1000-medium` | MIT; voice trained on [VAIS-1000](https://ieee-dataport.org/documents/vais-1000-vietnamese-speech-synthesis-corpus), CC BY 4.0 |
+| `model=zipformer` (STT) | Vietnamese: `sherpa-onnx-zipformer-vi-int8-2025-04-20` | Apache-2.0 |
+| | English: `sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8` | [CC BY 4.0](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m), NVIDIA |
+| `model=piper`, `voice=en` (TTS) | Piper `en_US-ljspeech-medium` | Public domain ([LJ Speech](https://keithito.com/LJ-Speech-Dataset/)) |
+| `model=piper`, `voice=vi` (TTS) | Piper `vi_VN-vais1000-medium` | MIT; voice trained on [VAIS-1000](https://ieee-dataport.org/documents/vais-1000-vietnamese-speech-synthesis-corpus), CC BY 4.0 |
 
-The STT model understands Vietnamese only and returns lower-case text without punctuation. For English conversations, turn Live off in **Settings > Voice** to go back to Whisper and Kokoro. Archives are checked against a pinned SHA-256 before they are unpacked.
+Every utterance goes through both recognizers, and the more plausible transcript wins, so you can switch language between turns. Vietnamese transcripts are lower case without punctuation. The English models load in the background after the Vietnamese ones; until then, or if they cannot be downloaded, live mode is Vietnamese only. Archives are checked against a pinned SHA-256 before they are unpacked.
 
 ### Key Design Choices
 - **Torch-free CPU ONNX stack**: Avoids 2.5 GB+ PyTorch/CUDA wheels, starts fast, and leaves GPU VRAM free for your main LLM or desktop workloads.

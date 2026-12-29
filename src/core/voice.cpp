@@ -8,6 +8,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 
 namespace templlm::core {
 namespace {
@@ -371,8 +372,25 @@ SpeechLanguage detect_speech_language(std::string_view text) {
   return SpeechLanguage::English;
 }
 
-TtsTarget resolve_tts_target(const VoiceConfig& config, std::string_view sentence) {
-  const SpeechLanguage detected = detect_speech_language(sentence);
+SpeechLanguage follow_speech_language(std::string_view text, std::optional<SpeechLanguage> previous,
+                                      std::size_t min_words) {
+  const SpeechLanguage detected = detect_speech_language(text);
+  if (detected == SpeechLanguage::Vietnamese || !previous)
+    return detected;
+  std::size_t words = 0;
+  bool in_word = false;
+  for (const char c : text) {
+    const bool space = utf8::is_ascii_whitespace(c);
+    if (!space && !in_word)
+      ++words;
+    in_word = !space;
+  }
+  return words >= min_words ? detected : *previous;
+}
+
+TtsTarget resolve_tts_target(const VoiceConfig& config, std::string_view sentence,
+                             std::optional<SpeechLanguage> language) {
+  const SpeechLanguage detected = language.value_or(detect_speech_language(sentence));
   switch (config.tts_routing) {
   case TtsRouting::VieNeu:
     return TtsTarget{"vieneu", config.tts_voice_vi.empty() ? "auto" : config.tts_voice_vi,
@@ -381,6 +399,8 @@ TtsTarget resolve_tts_target(const VoiceConfig& config, std::string_view sentenc
     return TtsTarget{"kokoro", config.tts_voice_en.empty() ? "af_heart" : config.tts_voice_en,
                      SpeechLanguage::English};
   case TtsRouting::Custom: {
+    if (config.tts_model == "piper" && config.tts_voice_custom == "auto")
+      return TtsTarget{"piper", detected == SpeechLanguage::Vietnamese ? "vi" : "en", detected};
     const std::string model = config.tts_model.empty() ? "tts-1" : config.tts_model;
     const std::string voice = !config.tts_voice_custom.empty()           ? config.tts_voice_custom
                               : (detected == SpeechLanguage::Vietnamese) ? config.tts_voice_vi
@@ -396,6 +416,56 @@ TtsTarget resolve_tts_target(const VoiceConfig& config, std::string_view sentenc
     return TtsTarget{"kokoro", config.tts_voice_en.empty() ? "af_heart" : config.tts_voice_en,
                      SpeechLanguage::English};
   }
+}
+
+bool may_refer_to_screen(std::string_view transcript) {
+  static constexpr std::string_view kWords[] = {
+      "này",    "nầy",    "đây",    "kia",    "đó",     "đấy",   "ấy",       "nó",
+      "gì",     "trỏ",    "chuột",  "hình",   "dòng",   "mục",   "tệp",      "nút",
+      "xóa",    "xoá",    "mở",     "bấm",    "nhấn",   "chọn",  "dịch",     "đọc",
+      "lỗi",    "file",   "folder", "this",   "that",   "these", "those",    "here",
+      "there",  "it",     "mouse",  "cursor", "screen", "line",  "button",   "icon",
+      "delete", "remove", "open",   "click",  "read",   "error", "pointing", "window"};
+  std::string word;
+  const std::string text = utf8::to_ascii_lower(transcript) + " ";
+  for (const char c : text) {
+    const auto byte = static_cast<unsigned char>(c);
+    if (byte >= 0x80 || std::isalnum(byte)) {
+      word.push_back(c);
+      continue;
+    }
+    if (std::find(std::begin(kWords), std::end(kWords), word) != std::end(kWords))
+      return true;
+    word.clear();
+  }
+  return false;
+}
+
+std::string with_turn_context(std::string_view transcript, SpeechLanguage language,
+                              std::optional<SpeechLanguage> previous, std::string_view pointer_text,
+                              std::string_view pointer_window) {
+  auto quoted = [](std::string_view raw) {
+    std::string text = utf8::bounded(utf8::trim_ascii(raw), 120);
+    std::replace_if(
+        text.begin(), text.end(), [](char c) { return c == '"' || c == '\n' || c == '\r'; }, ' ');
+    return "\"" + text + "\"";
+  };
+  const bool english = language == SpeechLanguage::English;
+  std::string out(transcript);
+  if (!pointer_text.empty() && may_refer_to_screen(transcript)) {
+    out += english ? "\n[The mouse pointer is on " : "\n[Chuột đang chỉ vào ";
+    out += quoted(pointer_text);
+    if (!pointer_window.empty())
+      out += (english ? " in the window " : " trong cửa sổ ") + quoted(pointer_window);
+    out += english ? ". If asked about it, say what it is, then answer directly.]"
+                   : ". Nếu hỏi về nó thì nói rõ đó là gì rồi trả lời thẳng.]";
+  }
+  // A small model tends to go on in the language of its last reply.
+  if (english)
+    out += "\n(Reply in English.)";
+  else if (previous == SpeechLanguage::English)
+    out += "\n(Trả lời bằng tiếng Việt.)";
+  return out;
 }
 
 std::string sanitize_for_speech(std::string_view text) {
@@ -725,13 +795,14 @@ Result<std::string> transcribe_audio(HttpClient& http, const VoiceConfig& config
 Result<std::vector<std::uint8_t>> synthesize_speech(HttpClient& http, const VoiceConfig& config,
                                                     std::string_view sentence,
                                                     const std::optional<std::string>& api_key,
-                                                    const CancellationToken& cancellation) {
+                                                    const CancellationToken& cancellation,
+                                                    std::optional<SpeechLanguage> language) {
   const std::string clean = sanitize_for_speech(sentence);
   if (clean.empty()) {
     return Result<std::vector<std::uint8_t>>::ok({});
   }
 
-  const TtsTarget target = resolve_tts_target(config, clean);
+  const TtsTarget target = resolve_tts_target(config, clean, language);
   const nlohmann::json payload = {
       {"model", target.model},     {"input", clean},
       {"voice", target.voice},     {"response_format", "wav"},

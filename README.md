@@ -21,7 +21,7 @@ A lightweight **native C++20 Windows** AI assistant with zero Node.js, WebView2,
 | **Agent Tool Loop** | Bounded tool calling (`web_search`, `read_webpage`, `read_attached_file`, max 12 steps) | Implemented |
 | **Voice Chat (Hands-free)** | Dedicated minimal translucent floating pill (`Ctrl+Alt+V`) with live audio waveform, VAD auto-listen, streaming sentence-by-sentence TTS, instant barge-in, and pluggable OpenAI-compatible STT/TTS (`faster-whisper` + `VieNeu-TTS v3 Turbo` VI + `Kokoro` EN) | Implemented |
 | **On-Demand Skills** | Standard `.agents/skills/<name>/SKILL.md` discovery under `%APPDATA%\TempLLM\skills` (0 tokens when empty; read-only skill access when populated) | Implemented |
-| **Live Voice & Screen Sharing** | On-device Vietnamese conversation (Zipformer STT + `gemma4:e2b-it-qat` + Piper TTS) that prepares its answer while you pause; optional screen sharing from the voice bar (`S`), off by default | Implemented |
+| **Live Voice & Screen Sharing** | On-device Vietnamese and English conversation (Zipformer/Parakeet STT + `gemma4:e2b-it-qat` + Piper TTS) that prepares its answer while you pause; optional screen sharing from the voice bar (`S`), off by default, which also tells the model what the mouse points at | Implemented |
 | **Prompt Templates** | 18 embedded Markdown prompt templates under `prompts/` compiled into `embedded_prompts.hpp` (including natural spoken Voice persona) | Implemented |
 | **Security & Persistence** | Atomic `settings.json` writes; optional API keys stored only in Windows Credential Manager (`TempLLM/You.com`, `TempLLM/OpenAiApiKey`, `TempLLM/VoiceApiKey`) | Implemented |
 | **Desktop Integration** | System tray icon, configurable global hotkeys, single-instance guard, optional sign-in autostart | Implemented |
@@ -54,7 +54,7 @@ All shortcuts can be customized or cleared (disabled) in Settings (`src/core/set
 - *(Alternative backend, Settings > General)* **OpenAI-Compatible API**: connect any server implementing `GET /models` and `POST /chat/completions` (streaming SSE or JSON, including OpenAI, OpenRouter, LM Studio, vLLM, llama.cpp, or custom local adapters), with optional API key stored in Windows Credential Manager (`TempLLM/OpenAiApiKey`).
 - *(Optional)* **You.com API key** for keyed REST search (`https://ydc-index.io/v1/search`), stored securely in Windows Credential Manager. Without a key, TempLLM uses the free You.com MCP endpoint (`https://api.you.com/mcp?profile=free`).
 - *(Optional, for Voice Chat)* **Python 3.10+** for the local open-source voice sidecar (`scripts/setup-voice.ps1`), or any OpenAI-compatible `/v1/audio/transcriptions` and `/v1/audio/speech` server configured in **Settings > Voice**. See [`voice/README.md`](voice/README.md).
-- *(Optional, for live voice)* Run `ollama pull gemma4:e2b-it-qat` (about 4 GB). A GPU with 4 GB of VRAM is enough. Live mode understands Vietnamese only; turn it off in **Settings > Voice** for other languages.
+- *(Optional, for live voice)* Run `ollama pull gemma4:e2b-it-qat` (about 4 GB). A GPU with 4 GB of VRAM is enough. Live mode understands Vietnamese and English; turn it off in **Settings > Voice** for other languages.
 
 ### Build Tools
 - **CMake 3.20+** and **Ninja**

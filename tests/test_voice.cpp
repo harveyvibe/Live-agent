@@ -186,9 +186,11 @@ TEST_CASE("live_profile switches only the bundled local engines") {
   CHECK(live.stt_model == "zipformer");
   CHECK(live.vad_silence_ms == kLiveSilenceMs);
   CHECK(kLivePauseMs < kLiveSilenceMs);
-  // Same voice for every chunk, even one without Vietnamese diacritics.
-  CHECK(voice::resolve_tts_target(live, "Paris.").model == "piper");
-  CHECK(voice::resolve_tts_target(live, "Xin chào").model == "piper");
+  CHECK(voice::resolve_tts_target(live, "Xin chào") ==
+        voice::TtsTarget{"piper", "vi", SpeechLanguage::Vietnamese});
+  CHECK(voice::resolve_tts_target(live, "Hello there").voice == "en");
+  // Same voice for every chunk of a reply, even one without Vietnamese diacritics.
+  CHECK(voice::resolve_tts_target(live, "Paris.", SpeechLanguage::Vietnamese).voice == "vi");
 
   VoiceConfig remote;
   remote.stt_base_url = "https://api.openai.com/v1";
@@ -199,6 +201,39 @@ TEST_CASE("live_profile switches only the bundled local engines") {
   CHECK(kept.stt_model == "whisper-1");
   CHECK(kept.tts_routing == TtsRouting::Kokoro);
   CHECK(kept.vad_silence_ms == 350u);
+}
+
+TEST_CASE("a short text without diacritics keeps the language of the conversation") {
+  using voice::follow_speech_language;
+  constexpr auto vi = SpeechLanguage::Vietnamese;
+  constexpr auto en = SpeechLanguage::English;
+  CHECK(follow_speech_language("Okay.", vi, 3) == vi);
+  CHECK(follow_speech_language("Okay.", en, 3) == en);
+  CHECK(follow_speech_language("Hello!", std::nullopt, 3) == en);
+  CHECK(follow_speech_language("  Can you  hear me? ", vi, 3) == en);
+  CHECK(follow_speech_language("Ừ.", en, 3) == vi);
+}
+
+TEST_CASE("with_turn_context names the pointer target and the reply language") {
+  using voice::with_turn_context;
+  constexpr auto vi = SpeechLanguage::Vietnamese;
+  constexpr auto en = SpeechLanguage::English;
+  CHECK(with_turn_context("cái này là gì", vi, vi, "", "Notepad") == "cái này là gì");
+  const auto asked =
+      with_turn_context("xóa được không", vi, std::nullopt, "$Recycle.Bin", "TreeSize \"Free\"\n");
+  CHECK(asked.starts_with("xóa được không\n[Chuột đang chỉ vào \"$Recycle.Bin\" trong cửa sổ "
+                          "\"TreeSize  Free \"."));
+  // Small talk must not turn into a description of whatever the mouse rests on.
+  CHECK(with_turn_context("hôm nay mình hơi mệt", vi, vi, "$Recycle.Bin", "TreeSize") ==
+        "hôm nay mình hơi mệt");
+  CHECK(with_turn_context("What is your name?", en, en, "README", "") ==
+        "What is your name?\n(Reply in English.)");
+  CHECK(with_turn_context("tiếp đi", vi, en, "", "") == "tiếp đi\n(Trả lời bằng tiếng Việt.)");
+
+  const auto pointed = with_turn_context("What is this?", en, vi, "README", "");
+  CHECK(pointed.find("The mouse pointer is on \"README\". ") != std::string::npos);
+  CHECK(pointed.ends_with("(Reply in English.)"));
+  CHECK(with_turn_context("this", en, en, std::string(5000, 'x'), "").size() < 400u);
 }
 
 TEST_CASE("encode_wav_pcm16 produces valid RIFF WAVE header and payload") {

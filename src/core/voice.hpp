@@ -38,7 +38,7 @@ enum class SpeechLanguage { Vietnamese, English };
 
 struct VoiceConfig {
   bool auto_start_sidecar = true;
-  // Low-latency Vietnamese conversation: fast local STT/TTS and an on-device Ollama model.
+  // Low-latency conversation: fast local STT/TTS and an on-device Ollama model.
   bool live_mode = true;
   std::string live_model = std::string(kDefaultLiveModel); // empty: use the main chat backend
   std::string stt_base_url = std::string(kDefaultVoiceBaseUrl);
@@ -81,11 +81,30 @@ struct TtsTarget {
 // Detects whether a sentence contains Vietnamese text (including Vi-En code-switching).
 [[nodiscard]] SpeechLanguage detect_speech_language(std::string_view text);
 
-// Resolves the TTS model & voice for a sentence based on VoiceConfig routing rules.
-[[nodiscard]] TtsTarget resolve_tts_target(const VoiceConfig& config, std::string_view sentence);
+// Like detect_speech_language, but a text shorter than `min_words` without Vietnamese letters, such
+// as "OK", says nothing about the language and keeps `previous`.
+[[nodiscard]] SpeechLanguage follow_speech_language(std::string_view text,
+                                                    std::optional<SpeechLanguage> previous,
+                                                    std::size_t min_words);
+
+// Resolves the TTS model & voice for a sentence based on VoiceConfig routing rules. Without a
+// `language`, it is detected from the sentence alone.
+[[nodiscard]] TtsTarget resolve_tts_target(const VoiceConfig& config, std::string_view sentence,
+                                           std::optional<SpeechLanguage> language = std::nullopt);
 
 // Strips markdown formatting, code fences, LaTeX markers, and URLs so TTS reads naturally.
 [[nodiscard]] std::string sanitize_for_speech(std::string_view text);
+
+// Whether a question may be about something on the screen, such as "can I delete this". A small
+// model talks about the pointer whenever it is mentioned, so it must not be in every turn.
+[[nodiscard]] bool may_refer_to_screen(std::string_view transcript);
+
+// Appends what a small model needs to answer one spoken turn: the language to reply in, and the
+// text and window title under the mouse pointer (both empty when the screen is not shared).
+[[nodiscard]] std::string with_turn_context(std::string_view transcript, SpeechLanguage language,
+                                            std::optional<SpeechLanguage> previous,
+                                            std::string_view pointer_text,
+                                            std::string_view pointer_window);
 
 // Incrementally splits streamed LLM text into speakable sentences for low-latency TTS.
 class SentenceChunker {
@@ -117,7 +136,8 @@ private:
 // Calls an OpenAI-compatible POST /audio/speech endpoint and returns raw WAV bytes.
 [[nodiscard]] Result<std::vector<std::uint8_t>>
 synthesize_speech(HttpClient& http, const VoiceConfig& config, std::string_view sentence,
-                  const std::optional<std::string>& api_key, const CancellationToken& cancellation);
+                  const std::optional<std::string>& api_key, const CancellationToken& cancellation,
+                  std::optional<SpeechLanguage> language = std::nullopt);
 
 } // namespace voice
 

@@ -26,6 +26,9 @@ constexpr std::uint32_t kRecordChunkMs = 30;
 constexpr std::size_t kPlayBufferCount = 3;
 constexpr std::uint32_t kPlayChunkMs = 40;
 constexpr DWORD kWaitSliceMs = 20;
+// A healthy device returns a buffer every few dozen ms. After an unplugged headset or a sleep it
+// may never return one again, and only reopening it helps.
+constexpr ULONGLONG kDeviceStallMs = 2000;
 
 // Thread-safe event wrapper that may be shared with CancellationToken callbacks
 // without risking use-after-close once the audio operation finishes.
@@ -358,11 +361,12 @@ AudioRecorder::record_utterance(const VadOptions& opts, const core::Cancellation
   result.speech_detected = false;
 
   std::size_t next_idx = 0;
-  std::uint64_t total_captured_samples = 0;
-  std::uint64_t samples_since_onset = 0;
-  std::uint64_t last_speech_sample_pos = 0;
+  core::voice::Endpointer endpointer(
+      {opts.energy_threshold, opts.silence_ms, opts.min_speech_ms, opts.pause_ms}, gate_);
+  using Event = core::voice::Endpointer::Event;
+  std::uint64_t waited_samples = 0;
+  ULONGLONG last_buffer_at = GetTickCount64();
   bool done = false;
-  bool paused = false;
 
   while (!done && !cancel.is_cancelled()) {
     bool processed_any = false;
@@ -379,52 +383,48 @@ AudioRecorder::record_utterance(const VadOptions& opts, const core::Cancellation
           on_level(rms);
         }
 
-        total_captured_samples += count;
-        const bool is_speech = static_cast<double>(rms) >= opts.energy_threshold;
-
-        if (!result.speech_detected) {
-          if (is_speech) {
-            result.speech_detected = true;
-            pre_roll.flush_into(result.samples);
-            result.samples.insert(result.samples.end(), pcm, pcm + count);
-            samples_since_onset = count;
-            last_speech_sample_pos = count;
-            if (on_speech_start) {
-              on_speech_start();
-            }
-          } else {
-            pre_roll.push(pcm, count);
-          }
-        } else {
+        result.has_signal = result.has_signal || rms > 0.0f;
+        const auto event =
+            endpointer.push(rms, static_cast<std::uint32_t>((count * 1000ULL) / opts.sample_rate));
+        if (event == Event::Start) {
+          result.speech_detected = true;
+          pre_roll.flush_into(result.samples);
+        }
+        if (result.speech_detected) {
           result.samples.insert(result.samples.end(), pcm, pcm + count);
-          samples_since_onset += count;
-          if (is_speech) {
-            last_speech_sample_pos = samples_since_onset;
-            if (paused) {
-              paused = false;
-              if (opts.on_resume)
-                opts.on_resume();
-            }
-          }
-
-          const std::uint64_t speech_span_ms =
-              (last_speech_sample_pos * 1000ULL) / opts.sample_rate;
-          const std::uint64_t trailing_silence_ms =
-              ((samples_since_onset - last_speech_sample_pos) * 1000ULL) / opts.sample_rate;
-
-          if (opts.pause_ms > 0 && !paused && speech_span_ms >= opts.min_speech_ms &&
-              trailing_silence_ms >= opts.pause_ms) {
-            paused = true;
-            if (opts.on_pause)
-              opts.on_pause(result.samples);
-          }
-          if (speech_span_ms >= opts.min_speech_ms && trailing_silence_ms >= opts.silence_ms) {
-            done = true;
-          }
+        } else {
+          pre_roll.push(pcm, count);
+          waited_samples += count;
         }
 
-        const std::uint64_t captured_ms = (total_captured_samples * 1000ULL) / opts.sample_rate;
-        if (opts.max_record_ms > 0 && captured_ms >= opts.max_record_ms) {
+        switch (event) {
+        case Event::Start:
+          if (on_speech_start)
+            on_speech_start();
+          break;
+        case Event::Pause:
+          if (opts.on_pause)
+            opts.on_pause(result.samples);
+          break;
+        case Event::Resume:
+          if (opts.on_resume)
+            opts.on_resume();
+          break;
+        case Event::End:
+          done = true;
+          break;
+        case Event::Discard:
+          pre_roll.push(result.samples.data(), result.samples.size());
+          result.samples.clear();
+          result.speech_detected = false;
+          break;
+        case Event::None:
+          break;
+        }
+
+        const std::uint64_t length =
+            result.speech_detected ? result.samples.size() : waited_samples;
+        if (opts.max_record_ms > 0 && (length * 1000ULL) / opts.sample_rate >= opts.max_record_ms) {
           done = true;
         }
       }
@@ -446,7 +446,14 @@ AudioRecorder::record_utterance(const VadOptions& opts, const core::Cancellation
       next_idx = (next_idx + 1) % kRecordBufferCount;
     }
 
-    if (!done && !cancel.is_cancelled() && !processed_any) {
+    if (processed_any) {
+      last_buffer_at = GetTickCount64();
+    } else if (!done && !cancel.is_cancelled()) {
+      if (GetTickCount64() - last_buffer_at > kDeviceStallMs) {
+        cleanup_wave_in(hwi, headers, prepared);
+        signal->close();
+        return Res::err("The microphone stopped sending audio.");
+      }
       WaitForSingleObject(signal->handle, kWaitSliceMs);
     }
   }
@@ -769,6 +776,7 @@ core::Result<void> AudioPlayer::play_wav(std::span<const std::uint8_t> wav_bytes
     on_level(slots[head].rms);
   }
 
+  ULONGLONG last_progress_at = GetTickCount64();
   while (in_flight_count > 0 && write_error.empty()) {
     if (should_stop()) {
       waveOutReset(hwo);
@@ -801,7 +809,13 @@ core::Result<void> AudioPlayer::play_wav(std::span<const std::uint8_t> wav_bytes
     if (in_flight_count == 0 || !write_error.empty()) {
       break;
     }
-    if (!progressed) {
+    if (progressed) {
+      last_progress_at = GetTickCount64();
+    } else {
+      if (GetTickCount64() - last_progress_at > kDeviceStallMs) {
+        write_error = "The audio output device stopped playing.";
+        break;
+      }
       WaitForSingleObject(signal->handle, kWaitSliceMs);
     }
   }

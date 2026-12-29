@@ -99,7 +99,9 @@ VoiceTurnResult run_voice_turn(const VoiceTurnOptions& options,
     result.error = heard.error();
     return result;
   }
-  auto messages = options.build_messages(heard.value());
+  result.language =
+      core::voice::follow_speech_language(heard.value(), options.previous_language, 3);
+  auto messages = options.build_messages(heard.value(), result.language);
   if (heard.value().empty() || !messages)
     return result;
   result.user_text = heard.value();
@@ -117,15 +119,18 @@ VoiceTurnResult run_voice_turn(const VoiceTurnOptions& options,
   std::thread synthesis([&] {
     WinHttpClient tts_http;
     std::string sentence;
+    core::SpeechLanguage language = result.language;
     bool may_recover = static_cast<bool>(options.recover_speech);
     while (!cancel.is_cancelled() && sentences->pop(sentence)) {
+      // One voice for the whole reply, unless it really switches language.
+      language = core::voice::follow_speech_language(sentence, language, 4);
       auto spoken = core::voice::synthesize_speech(tts_http, options.voice, sentence,
-                                                   options.api_key, cancel);
+                                                   options.api_key, cancel, language);
       if (!spoken && may_recover && !cancel.is_cancelled()) {
         may_recover = false;
         if (options.recover_speech(cancel))
           spoken = core::voice::synthesize_speech(tts_http, options.voice, sentence,
-                                                  options.api_key, cancel);
+                                                  options.api_key, cancel, language);
       }
       if (cancel.is_cancelled())
         break;

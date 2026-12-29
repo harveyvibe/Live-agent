@@ -69,6 +69,7 @@ add_library(templlm_core STATIC
   src/core/popup_position.cpp
   src/core/markdown.cpp
   src/core/voice.cpp
+  src/core/endpointer.cpp
   src/core/skills.cpp
   src/core/latex.cpp
   src/core/text_edit.cpp
@@ -115,6 +116,7 @@ if(TEMPLLM_BUILD_APP)
     src/win32/voice_sidecar.cpp
     src/win32/voice_turn.cpp
     src/win32/screen_share.cpp
+    src/win32/pointer_target.cpp
   )
   target_link_libraries(templlm_win32
     PUBLIC
@@ -139,6 +141,7 @@ if(TEMPLLM_BUILD_APP)
       version
       msimg32
       winmm
+      runtimeobject
   )
   templlm_set_warnings(templlm_win32)
 
@@ -195,6 +198,7 @@ if(TEMPLLM_BUILD_TESTS)
     tests/test_openai_protocol.cpp
     tests/test_popup_position_markdown.cpp
     tests/test_voice.cpp
+    tests/test_endpointer.cpp
     tests/test_skills.cpp
     tests/test_latex_text_edit.cpp
   )

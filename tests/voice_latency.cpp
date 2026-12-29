@@ -58,6 +58,7 @@ int main(int argc, char** argv) {
     request.context_tokens = 4096;
     request.max_output_tokens = limit;
     request.all_layers_on_gpu = true;
+    request.temperature = 0.3;
     request.keep_alive = "30m";
     return provider.value().stream_chat(request, cancel, on_event, {});
   };
@@ -78,6 +79,7 @@ int main(int argc, char** argv) {
   }
 
   std::vector<long long> latencies;
+  std::optional<core::SpeechLanguage> language;
   for (const char* file : files) {
     const auto samples = read_samples(file);
     const std::string frame = share.latest();
@@ -108,9 +110,10 @@ int main(int argc, char** argv) {
     win32::VoiceTurnOptions turn;
     turn.voice = config;
     turn.eager_first_clause = true;
-    turn.build_messages = [&](const std::string& text) {
+    turn.previous_language = language;
+    turn.build_messages = [&](const std::string& text, core::SpeechLanguage spoken) {
       auto messages = history;
-      messages.push_back(user(text));
+      messages.push_back(user(core::voice::with_turn_context(text, spoken, language, {}, {})));
       return std::optional(messages);
     };
     turn.warm_up = [&](const core::CancellationToken& token) { (void)chat(opening, 1, token, {}); };
@@ -147,6 +150,7 @@ int main(int argc, char** argv) {
     if (!result.error.empty())
       return 1;
     latencies.push_back(first_audio);
+    language = result.language;
 
     core::ChatMessage asked;
     asked.role = core::ChatRole::User;

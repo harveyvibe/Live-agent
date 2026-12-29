@@ -19,6 +19,6 @@ kokoro-onnx>=0.4.0
 # Text-to-Speech (Vietnamese ONNX CPU, torch-free)
 vieneu
 
-# Live conversation: Vietnamese Zipformer STT + Piper TTS (CPU, ~0.1-0.3 s per turn).
+# Live conversation: Zipformer + Parakeet STT, Piper TTS (CPU, ~0.2-0.5 s per turn).
 # 2.x dropped the bundled espeak-ng frontend that Piper voices need.
 sherpa-onnx>=1.13,<2

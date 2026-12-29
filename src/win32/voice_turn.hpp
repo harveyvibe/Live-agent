@@ -38,8 +38,12 @@ struct VoiceTurnOptions {
   bool eager_first_clause = false;
   // Runs alongside transcription, to wake an idle GPU before the reply is requested.
   std::function<void(const core::CancellationToken&)> warm_up;
+  // Language of the previous turn, which an ambiguous "OK" continues.
+  std::optional<core::SpeechLanguage> previous_language;
   // Turns the transcript into the full message list; nullopt skips the turn.
-  std::function<std::optional<std::vector<core::ChatMessage>>(const std::string&)> build_messages;
+  std::function<std::optional<std::vector<core::ChatMessage>>(const std::string&,
+                                                              core::SpeechLanguage)>
+      build_messages;
   std::function<core::Result<core::ChatMessage, core::ProviderError>(
       std::vector<core::ChatMessage>, const core::CancellationToken&,
       const core::GenerationCallback&)>
@@ -53,6 +57,7 @@ struct VoiceTurnOptions {
 
 struct VoiceTurnResult {
   std::string user_text; // empty when nothing intelligible was said
+  core::SpeechLanguage language = core::SpeechLanguage::Vietnamese; // what the user spoke
   std::string reply;
   std::string error; // a speech failure is reported only when nothing at all could be played
   bool played_audio = false;
