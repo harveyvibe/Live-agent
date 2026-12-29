@@ -360,7 +360,7 @@ bool restart_microphone_stream() {
   bool done = false;
   with_microphone<IAudioClient>(__uuidof(IAudioClient), [&](IAudioClient& client) {
     // Exclusive mode takes only formats the hardware has; these cover common microphones.
-    for (const std::uint16_t channels : {2, 1, 4}) {
+    for (const std::uint16_t channels : std::array<std::uint16_t, 3>{2, 1, 4}) {
       for (const std::uint32_t rate : {48000u, 44100u, 16000u}) {
         WAVEFORMATEXTENSIBLE format{};
         format.Format = make_pcm16_format(rate, channels);
