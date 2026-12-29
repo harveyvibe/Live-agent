@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.12.4
+
+- Fixed the live model not loading when Ollama was not already running. The app gave Ollama 10 seconds to start, but it can need 12 to 40, and a second try did not wait at all. It now waits until Ollama is ready.
+- Ollama starts in about half the time on computers with an NVIDIA GPU, and starts together with the voice service instead of after it.
+- When the live model does not load, the voice bar says which model answers instead, or why there is none, and `voice-session.log` keeps the reason.
+
 ## v0.12.3
 
 - Fixed voice answers about the shared screen that were made up. The live model shrinks a screenshot until its text is illegible, so it guessed. It now gets the text of the window under the mouse pointer (or the topmost window): exact text from the window itself, in any language, or Windows OCR when the window does not offer it.

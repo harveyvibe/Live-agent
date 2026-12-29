@@ -13,12 +13,31 @@
 namespace templlm::win32 {
 namespace {
 
+// Ollama answers only after it has probed the GPUs, which took 12 to 40 s on a 4 GB laptop.
+constexpr unsigned kServerStartMs = 90000;
+// Model lists are read on the UI thread, so they give up sooner.
+constexpr unsigned kListModelsStartMs = 10000;
+
+// Probing Vulkan as well doubles Ollama's start time and finds nothing CUDA does not already offer.
+void skip_vulkan_probe_on_nvidia() {
+  if (GetEnvironmentVariableW(L"OLLAMA_VULKAN", nullptr, 0))
+    return;
+  wchar_t path[MAX_PATH];
+  const auto size = GetSystemDirectoryW(path, MAX_PATH);
+  if (!size || size >= MAX_PATH)
+    return;
+  const auto cuda = std::wstring(path) + L"\\nvcuda.dll";
+  if (GetFileAttributesW(cuda.c_str()) != INVALID_FILE_ATTRIBUTES)
+    SetEnvironmentVariableW(L"OLLAMA_VULKAN", L"0");
+}
+
 // Keep the original process handle so a separately started server is never stopped.
 class LocalServer {
   using Clock = std::chrono::steady_clock;
   std::mutex mutex_;
   std::condition_variable changed_;
   HANDLE process_ = nullptr;
+  bool ready_ = false; // process_ has answered a request
   unsigned active_ = 0;
   Clock::time_point deadline_{};
   bool exiting_ = false;
@@ -79,8 +98,8 @@ public:
     }
   }
 
-  void begin(core::HttpClient& http, const std::string& base,
-             const core::CancellationToken& cancel);
+  void begin(core::HttpClient& http, const std::string& base, const core::CancellationToken& cancel,
+             unsigned wait_ms);
 
   void finish() {
     std::lock_guard lock(mutex_);
@@ -96,13 +115,13 @@ class LocalRequest {
 
 public:
   LocalRequest(core::HttpClient& http, const std::string& base,
-               const core::CancellationToken& cancel) {
+               const core::CancellationToken& cancel, unsigned wait_ms = kServerStartMs) {
     if ((base != "http://localhost:11434" && base != "http://127.0.0.1:11434") ||
         !dynamic_cast<WinHttpClient*>(&http) || cancel.is_cancelled())
       return;
     static LocalServer server;
     server_ = &server;
-    server_->begin(http, base, cancel);
+    server_->begin(http, base, cancel, wait_ms);
   }
   LocalRequest(const LocalRequest&) = delete;
   LocalRequest& operator=(const LocalRequest&) = delete;
@@ -113,47 +132,64 @@ public:
 };
 
 void LocalServer::begin(core::HttpClient& http, const std::string& base,
-                        const core::CancellationToken& cancel) {
-  std::lock_guard lock(mutex_);
-  ++active_;
-  if (process_) {
-    if (WaitForSingleObject(process_, 0) == WAIT_TIMEOUT)
-      return;
-    CloseHandle(process_);
-    process_ = nullptr;
-  }
+                        const core::CancellationToken& cancel, unsigned wait_ms) {
   core::HttpRequest probe;
   probe.method = "GET";
   probe.url = base + "/api/version";
   probe.connect_timeout_ms = 400;
   probe.timeout_ms = 1000;
-  auto response = http.send(probe, cancel);
-  if (response ||
-      (response.error().kind != core::HttpError::Kind::Unavailable &&
-       response.error().kind != core::HttpError::Kind::Timeout) ||
-      cancel.is_cancelled())
-    return;
+  {
+    std::lock_guard lock(mutex_);
+    ++active_;
+    if (process_ && WaitForSingleObject(process_, 0) != WAIT_TIMEOUT) {
+      CloseHandle(process_);
+      process_ = nullptr;
+    }
+    if (process_ && ready_)
+      return;
+    if (!process_) {
+      auto response = http.send(probe, cancel);
+      if (response ||
+          (response.error().kind != core::HttpError::Kind::Unavailable &&
+           response.error().kind != core::HttpError::Kind::Timeout) ||
+          cancel.is_cancelled())
+        return;
 
-  wchar_t local[MAX_PATH];
-  const auto size = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
-  if (!size || size >= MAX_PATH)
-    return;
-  const auto exe = std::wstring(local) + L"\\Programs\\Ollama\\ollama.exe";
-  auto command = L"\"" + exe + L"\" serve";
-  STARTUPINFOW info{};
-  info.cb = sizeof(info);
-  PROCESS_INFORMATION process{};
-  if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
-                      nullptr, local, &info, &process))
-    return;
-  CloseHandle(process.hThread);
-  process_ = process.hProcess;
-  if (!worker_.joinable())
-    worker_ = std::thread(&LocalServer::monitor, this);
-  const auto deadline = GetTickCount64() + 10000;
+      wchar_t local[MAX_PATH];
+      const auto size = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+      if (!size || size >= MAX_PATH)
+        return;
+      const auto exe = std::wstring(local) + L"\\Programs\\Ollama\\ollama.exe";
+      auto command = L"\"" + exe + L"\" serve";
+      STARTUPINFOW info{};
+      info.cb = sizeof(info);
+      PROCESS_INFORMATION process{};
+      skip_vulkan_probe_on_nvidia();
+      if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                          nullptr, local, &info, &process))
+        return;
+      CloseHandle(process.hThread);
+      process_ = process.hProcess;
+      ready_ = false;
+      if (!worker_.joinable())
+        worker_ = std::thread(&LocalServer::monitor, this);
+    }
+  }
+  // Also reached when an earlier request started the server but gave up before it was ready.
+  // The lock is not held here, so other requests can wait, or give up, on their own terms.
+  const auto deadline = GetTickCount64() + wait_ms;
   while (!cancel.is_cancelled() && GetTickCount64() < deadline) {
-    if (WaitForSingleObject(process.hProcess, 150) != WAIT_TIMEOUT || http.send(probe, cancel))
-      break;
+    const bool answered = http.send(probe, cancel).is_ok();
+    {
+      std::lock_guard lock(mutex_);
+      if (!process_ || WaitForSingleObject(process_, 0) != WAIT_TIMEOUT)
+        return;
+      if (answered) {
+        ready_ = true;
+        return;
+      }
+    }
+    Sleep(150);
   }
 }
 
@@ -172,6 +208,10 @@ core::ProviderError map_http_error(const core::HttpError& err) {
 OllamaProvider::OllamaProvider(core::HttpClient& http, std::string base_url,
                                core::TimingTrace trace)
     : http_(http), base_url_(std::move(base_url)), trace_(std::move(trace)) {}
+
+void OllamaProvider::start_local_server(const core::CancellationToken& cancellation) {
+  LocalRequest activity(http_, base_url_, cancellation);
+}
 
 core::Result<OllamaProvider, core::ProviderError>
 OllamaProvider::create(core::HttpClient& http, std::string_view base_url, core::TimingTrace trace) {
@@ -223,7 +263,7 @@ core::Result<std::vector<core::ModelInfo>, core::ProviderError> OllamaProvider::
   req.timeout_ms = 5000;
 
   core::CancellationToken cancel;
-  LocalRequest activity(http_, base_url_, cancel);
+  LocalRequest activity(http_, base_url_, cancel, kListModelsStartMs);
   auto res = http_.send(req, cancel);
   if (!res) {
     return core::Result<std::vector<core::ModelInfo>, core::ProviderError>::err(
