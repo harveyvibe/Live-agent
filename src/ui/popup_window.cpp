@@ -1198,7 +1198,7 @@ void PopupWindow::show_model_menu() {
         models.push_back(m.name);
       }
     }
-  } else {
+  } else if (settings_.config.backend == core::Backend::Ollama) {
     win32::WinHttpClient http;
     if (auto prov = win32::OllamaProvider::create(http, settings_.config.ollama_base_url)) {
       if (auto list = prov.value().list_models()) {

@@ -414,7 +414,7 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     request.context_tokens = kLiveContextTokens;
     request.max_output_tokens = max_tokens;
     request.all_layers_on_gpu = all_layers_on_gpu;
-    request.keep_alive = "30m"; // reloading takes about 20 s
+    request.keep_alive = "5m"; // reloading takes about 20 s
     request.temperature = kLiveTemperature;
     return provider.value().stream_chat(request, cancel, on_event, {});
   };

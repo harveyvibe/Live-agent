@@ -59,7 +59,7 @@ int main(int argc, char** argv) {
     request.max_output_tokens = limit;
     request.all_layers_on_gpu = true;
     request.temperature = 0.3;
-    request.keep_alive = "30m";
+    request.keep_alive = "5m";
     return provider.value().stream_chat(request, cancel, on_event, {});
   };
 
