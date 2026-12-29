@@ -44,7 +44,7 @@ int run_smoke_test() {
     return 1;
   }
 
-  // Verify all 17 embedded prompt templates render cleanly.
+  // Verify all 18 embedded prompt templates render cleanly.
   const std::array<snippet::core::templates::Binding, 6> bindings = {{
       {"capabilities", "enabled"},
       {"clock_context", "clock"},
@@ -89,6 +89,7 @@ int run_smoke_test() {
 } // namespace
 
 int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
+  bool start_hidden = false;
   int argc = 0;
   LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   if (argv != nullptr) {
@@ -103,10 +104,13 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
         LocalFree(argv);
         return run_smoke_test();
       }
+      if (arg == "--background" || arg == "--tray") {
+        start_hidden = true;
+      }
     }
     LocalFree(argv);
   }
 
   snippet::ui::SnippetApp app;
-  return app.run(instance);
+  return app.run(instance, start_hidden);
 }

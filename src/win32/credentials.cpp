@@ -11,18 +11,19 @@ namespace snippet::win32 {
 namespace {
 
 constexpr const wchar_t* kTargetName = L"Snippet/You.com";
+constexpr const wchar_t* kVoiceTargetName = L"Snippet/VoiceApiKey";
+constexpr const wchar_t* kOpenAiTargetName = L"Snippet/OpenAiApiKey";
 
-} // namespace
-
-core::Result<std::optional<std::string>> read_search_api_key() {
+core::Result<std::optional<std::string>> read_cred_key(const wchar_t* target_name,
+                                                       const char* label) {
   PCREDENTIALW cred = nullptr;
-  if (!CredReadW(kTargetName, CRED_TYPE_GENERIC, 0, &cred)) {
+  if (!CredReadW(target_name, CRED_TYPE_GENERIC, 0, &cred)) {
     const DWORD err = GetLastError();
     if (err == ERROR_NOT_FOUND) {
       return core::Result<std::optional<std::string>>::ok(std::nullopt);
     }
     return core::Result<std::optional<std::string>>::err(
-        "Could not read the You.com API key from Windows Credential Manager.");
+        std::string("Could not read the ") + label + " from Windows Credential Manager.");
   }
 
   std::optional<std::string> key;
@@ -34,25 +35,26 @@ core::Result<std::optional<std::string>> read_search_api_key() {
   return core::Result<std::optional<std::string>>::ok(std::move(key));
 }
 
-core::Result<void> write_search_api_key(const std::optional<std::string>& raw_key) {
+core::Result<void> write_cred_key(const wchar_t* target_name, const char* label,
+                                  const std::optional<std::string>& raw_key) {
   auto validated = core::validate_search_api_key(raw_key);
   if (!validated) {
     return core::Result<void>::err(validated.error());
   }
 
   if (!validated.value().has_value()) {
-    if (!CredDeleteW(kTargetName, CRED_TYPE_GENERIC, 0)) {
+    if (!CredDeleteW(target_name, CRED_TYPE_GENERIC, 0)) {
       const DWORD err = GetLastError();
       if (err != ERROR_NOT_FOUND) {
-        return core::Result<void>::err(
-            "Could not remove the You.com API key from Windows Credential Manager.");
+        return core::Result<void>::err(std::string("Could not remove the ") + label +
+                                       " from Windows Credential Manager.");
       }
     }
     return core::Result<void>::ok();
   }
 
   std::string key_bytes = *validated.value();
-  std::wstring target(kTargetName);
+  std::wstring target(target_name);
 
   CREDENTIALW cred{};
   cred.Type = CRED_TYPE_GENERIC;
@@ -64,10 +66,36 @@ core::Result<void> write_search_api_key(const std::optional<std::string>& raw_ke
   const BOOL ok = CredWriteW(&cred, 0);
   SecureZeroMemory(key_bytes.data(), key_bytes.size());
   if (!ok) {
-    return core::Result<void>::err(
-        "Could not save the You.com API key in Windows Credential Manager.");
+    return core::Result<void>::err(std::string("Could not save the ") + label +
+                                   " in Windows Credential Manager.");
   }
   return core::Result<void>::ok();
+}
+
+} // namespace
+
+core::Result<std::optional<std::string>> read_search_api_key() {
+  return read_cred_key(kTargetName, "You.com API key");
+}
+
+core::Result<void> write_search_api_key(const std::optional<std::string>& raw_key) {
+  return write_cred_key(kTargetName, "You.com API key", raw_key);
+}
+
+core::Result<std::optional<std::string>> read_voice_api_key() {
+  return read_cred_key(kVoiceTargetName, "Voice API key");
+}
+
+core::Result<void> write_voice_api_key(const std::optional<std::string>& raw_key) {
+  return write_cred_key(kVoiceTargetName, "Voice API key", raw_key);
+}
+
+core::Result<std::optional<std::string>> read_openai_api_key() {
+  return read_cred_key(kOpenAiTargetName, "OpenAI-compatible API key");
+}
+
+core::Result<void> write_openai_api_key(const std::optional<std::string>& raw_key) {
+  return write_cred_key(kOpenAiTargetName, "OpenAI-compatible API key", raw_key);
 }
 
 } // namespace snippet::win32

@@ -113,9 +113,10 @@ Result<ParsedShortcut> parse_shortcut(std::string_view text) {
   return Result<ParsedShortcut>::ok(ParsedShortcut{modifiers, *vk});
 }
 
-std::array<std::pair<std::string_view, std::string_view>, 6> ShortcutConfig::bindings() const {
+std::array<std::pair<std::string_view, std::string_view>, 7> ShortcutConfig::bindings() const {
   return {{
       {"Open popup", open_popup},
+      {"Voice chat", voice_chat},
       {"Summarize", summarize},
       {"Explain", explain},
       {"Refine", refine},
@@ -128,8 +129,9 @@ Result<ShortcutConfig> ShortcutConfig::normalized() const {
   ShortcutConfig copy = *this;
   std::unordered_set<std::uint64_t> seen;
 
-  const std::array<std::pair<std::string_view, std::string*>, 6> fields = {{
+  const std::array<std::pair<std::string_view, std::string*>, 7> fields = {{
       {"Open popup", &copy.open_popup},
+      {"Voice chat", &copy.voice_chat},
       {"Summarize", &copy.summarize},
       {"Explain", &copy.explain},
       {"Refine", &copy.refine},
@@ -176,6 +178,25 @@ Result<AppConfig> AppConfig::normalized() const {
     }
   }
 
+  std::string openai_base = std::string(utf8::trim_ascii(copy.openai_base_url));
+  while (!openai_base.empty() && openai_base.back() == '/') {
+    openai_base.pop_back();
+  }
+  auto parsed_openai_url = url::parse_http_url(openai_base);
+  if (!parsed_openai_url) {
+    return Result<AppConfig>::err("Enter a valid http:// or https:// OpenAI-compatible API URL.");
+  }
+  copy.openai_base_url = std::move(openai_base);
+
+  if (copy.openai_model.has_value()) {
+    const std::string_view m = utf8::trim_ascii(*copy.openai_model);
+    if (m.empty()) {
+      copy.openai_model.reset();
+    } else {
+      copy.openai_model = std::string(m);
+    }
+  }
+
   copy.antigravity_model = std::string(utf8::trim_ascii(copy.antigravity_model));
   if (copy.antigravity_model.empty()) {
     copy.antigravity_model = std::string(kDefaultAntigravityModel);
@@ -207,19 +228,36 @@ Result<AppConfig> AppConfig::normalized() const {
     return Result<AppConfig>::err(ap.error());
   copy.appearance = std::move(ap.value());
 
+  auto vc = copy.voice.normalized();
+  if (!vc)
+    return Result<AppConfig>::err(vc.error());
+  copy.voice = std::move(vc.value());
+
   return Result<AppConfig>::ok(std::move(copy));
 }
 
 SettingsSnapshot make_settings_snapshot(const AppConfig& config,
                                         std::optional<std::string> env_model_override,
-                                        bool has_search_api_key) {
+                                        bool has_search_api_key, bool has_openai_api_key) {
   SettingsSnapshot snap;
   snap.config = config;
   snap.has_search_api_key = has_search_api_key;
+  snap.has_openai_api_key = has_openai_api_key;
 
   if (config.backend == Backend::Antigravity) {
     snap.effective_model = config.antigravity_model;
     snap.model_source = ModelSource::Settings;
+    return snap;
+  }
+
+  if (config.backend == Backend::OpenAI) {
+    if (config.openai_model.has_value() && !utf8::trim_ascii(*config.openai_model).empty()) {
+      snap.effective_model = std::string(utf8::trim_ascii(*config.openai_model));
+      snap.model_source = ModelSource::Settings;
+    } else {
+      snap.effective_model = std::nullopt;
+      snap.model_source = ModelSource::None;
+    }
     return snap;
   }
 
@@ -263,6 +301,18 @@ validate_search_api_key(const std::optional<std::string>& raw_key) {
   return Result<std::optional<std::string>>::ok(std::string(trimmed));
 }
 
+std::string to_string(Backend backend) {
+  switch (backend) {
+  case Backend::Antigravity:
+    return "antigravity";
+  case Backend::Ollama:
+    return "ollama";
+  case Backend::OpenAI:
+    return "openai";
+  }
+  return "antigravity";
+}
+
 std::string to_string(OcrEngine engine) {
   return engine == OcrEngine::Ollama ? "ollama" : "windows";
 }
@@ -282,6 +332,7 @@ std::string to_string(ModelSource source) {
 void to_json(nlohmann::json& j, const ShortcutConfig& s) {
   j = nlohmann::json{
       {"openPopup", s.open_popup},
+      {"voiceChat", s.voice_chat},
       {"summarize", s.summarize},
       {"explain", s.explain},
       {"refine", s.refine},
@@ -300,6 +351,7 @@ void from_json(const nlohmann::json& j, ShortcutConfig& s) {
     }
   };
   read("openPopup", s.open_popup);
+  read("voiceChat", s.voice_chat);
   read("summarize", s.summarize);
   read("explain", s.explain);
   read("refine", s.refine);
@@ -309,11 +361,14 @@ void from_json(const nlohmann::json& j, ShortcutConfig& s) {
 
 void to_json(nlohmann::json& j, const AppConfig& c) {
   j = nlohmann::json{
-      {"backend", c.backend == Backend::Ollama ? "ollama" : "antigravity"},
+      {"backend", to_string(c.backend)},
       {"antigravityModel", c.antigravity_model},
       {"antigravityDir", c.antigravity_dir},
       {"ollamaBaseUrl", c.ollama_base_url},
       {"model", c.model.has_value() ? nlohmann::json(*c.model) : nlohmann::json(nullptr)},
+      {"openaiBaseUrl", c.openai_base_url},
+      {"openaiModel",
+       c.openai_model.has_value() ? nlohmann::json(*c.openai_model) : nlohmann::json(nullptr)},
       {"ocrEngine", to_string(c.ocr_engine)},
       {"ocrModel", c.ocr_model},
       {"ocrNumPredict", c.ocr_num_predict},
@@ -325,6 +380,7 @@ void to_json(nlohmann::json& j, const AppConfig& c) {
       {"webSearchEnabled", c.web_search_enabled},
       {"shortcuts", c.shortcuts},
       {"appearance", c.appearance},
+      {"voice", c.voice},
   };
 }
 
@@ -333,8 +389,14 @@ void from_json(const nlohmann::json& j, AppConfig& c) {
   if (!j.is_object())
     return;
   if (j.contains("backend") && j.at("backend").is_string()) {
-    c.backend =
-        (j.at("backend").get<std::string>() == "ollama") ? Backend::Ollama : Backend::Antigravity;
+    const std::string b = j.at("backend").get<std::string>();
+    if (b == "ollama") {
+      c.backend = Backend::Ollama;
+    } else if (b == "openai") {
+      c.backend = Backend::OpenAI;
+    } else {
+      c.backend = Backend::Antigravity;
+    }
   }
   if (j.contains("antigravityModel") && j.at("antigravityModel").is_string()) {
     c.antigravity_model = j.at("antigravityModel").get<std::string>();
@@ -349,6 +411,14 @@ void from_json(const nlohmann::json& j, AppConfig& c) {
     c.model = j.at("model").get<std::string>();
   } else {
     c.model = std::nullopt;
+  }
+  if (j.contains("openaiBaseUrl") && j.at("openaiBaseUrl").is_string()) {
+    c.openai_base_url = j.at("openaiBaseUrl").get<std::string>();
+  }
+  if (j.contains("openaiModel") && j.at("openaiModel").is_string()) {
+    c.openai_model = j.at("openaiModel").get<std::string>();
+  } else {
+    c.openai_model = std::nullopt;
   }
   if (j.contains("ocrEngine") && j.at("ocrEngine").is_string()) {
     c.ocr_engine =
@@ -383,6 +453,9 @@ void from_json(const nlohmann::json& j, AppConfig& c) {
   }
   if (j.contains("appearance") && j.at("appearance").is_object()) {
     c.appearance = j.at("appearance").get<Appearance>();
+  }
+  if (j.contains("voice") && j.at("voice").is_object()) {
+    c.voice = j.at("voice").get<VoiceConfig>();
   }
   // Legacy fields (visionEnabled, readRegion, readScreen) and secrets (apiKey) are ignored.
 }

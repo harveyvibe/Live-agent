@@ -11,6 +11,7 @@
 #include "win32/capture_input.hpp"
 #include "win32/credentials.hpp"
 #include "win32/ollama_provider.hpp"
+#include "win32/openai_provider.hpp"
 #include "win32/selection_replacement.hpp"
 #include "win32/win_utils.hpp"
 #include "win32/winhttp_client.hpp"
@@ -392,6 +393,9 @@ void PopupWindow::position_near(const std::optional<core::SelectionBounds>& boun
 
 void PopupWindow::start_new_conversation() {
   cancel_active_turn();
+  if (antigravity_) {
+    antigravity_->reset_session();
+  }
   conversation_.reset(next_conversation_id_++);
   win32::clear_replacement_target();
   current_stream_text_.clear();
@@ -433,6 +437,8 @@ void PopupWindow::open_with_selection(const std::optional<win32::CapturedSelecti
   update_context_banner();
   update_action_buttons();
   ShowWindow(hwnd_, SW_SHOW);
+  SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+  BringWindowToTop(hwnd_);
   SetForegroundWindow(hwnd_);
   SetFocus(prompt_edit_);
 
@@ -465,6 +471,8 @@ void PopupWindow::attach_image(win32::CapturedImage image, const std::string& la
     position_near(std::nullopt, core::ScreenPoint{pt.x, pt.y}, wa,
                   win32::monitor_scale_factor(mon));
     ShowWindow(hwnd_, SW_SHOW);
+    SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    BringWindowToTop(hwnd_);
     SetForegroundWindow(hwnd_);
   }
 
@@ -603,15 +611,30 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
 
     win32::WinHttpClient http;
     std::optional<win32::OllamaProvider> ollama;
+    std::optional<win32::OpenAiProvider> openai;
     core::LlmProvider* backend = antigravity.get();
     if (!backend) {
-      auto prov_res = win32::OllamaProvider::create(http, cfg.ollama_base_url);
-      if (!prov_res) {
-        finish_err(prov_res.error().user_message());
-        return;
+      if (cfg.backend == core::Backend::OpenAI) {
+        std::optional<std::string> openai_key;
+        if (auto k = win32::read_openai_api_key(); k && k.value().has_value()) {
+          openai_key = *k.value();
+        }
+        auto prov_res = win32::OpenAiProvider::create(http, cfg.openai_base_url, openai_key);
+        if (!prov_res) {
+          finish_err(prov_res.error().user_message());
+          return;
+        }
+        openai.emplace(std::move(prov_res.value()));
+        backend = &*openai;
+      } else {
+        auto prov_res = win32::OllamaProvider::create(http, cfg.ollama_base_url);
+        if (!prov_res) {
+          finish_err(prov_res.error().user_message());
+          return;
+        }
+        ollama.emplace(std::move(prov_res.value()));
+        backend = &*ollama;
       }
-      ollama.emplace(std::move(prov_res.value()));
-      backend = &*ollama;
     }
     auto& provider = *backend;
 

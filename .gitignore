@@ -22,3 +22,9 @@ dist/
 # Local env overrides
 .env.local
 *.tmp
+
+# Voice sidecar runtime artifacts
+voice/.venv/
+voice/models/
+__pycache__/
+*.pyc

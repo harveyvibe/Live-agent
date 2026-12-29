@@ -9,7 +9,9 @@ using namespace snippet::core;
 TEST_CASE("AppConfig and Appearance defaults match specification") {
   const AppConfig cfg;
   CHECK(cfg.ollama_base_url == "http://localhost:11434");
+  CHECK(cfg.openai_base_url == "https://api.openai.com/v1");
   CHECK(!cfg.model.has_value());
+  CHECK(!cfg.openai_model.has_value());
   CHECK(cfg.ocr_engine == OcrEngine::Windows);
   CHECK(cfg.ocr_model == "glm-ocr:latest");
   CHECK(cfg.ocr_num_predict == 2048u);
@@ -21,6 +23,7 @@ TEST_CASE("AppConfig and Appearance defaults match specification") {
   CHECK(cfg.ocr_assistance == false);
 
   CHECK(cfg.shortcuts.open_popup == "Ctrl+Shift+Space");
+  CHECK(cfg.shortcuts.voice_chat == "Ctrl+Alt+V");
   CHECK(cfg.shortcuts.summarize == "Ctrl+Shift+S");
   CHECK(cfg.shortcuts.explain == "Ctrl+Shift+E");
   CHECK(cfg.shortcuts.refine == "Ctrl+Shift+R");
@@ -49,6 +52,8 @@ TEST_CASE("AppConfig normalization trims URL slashes, model, and colors") {
   AppConfig cfg;
   cfg.ollama_base_url = "  https://ollama.example.com///  ";
   cfg.model = "  llama3.2:latest  ";
+  cfg.openai_base_url = "  http://127.0.0.1:9000/v1///  ";
+  cfg.openai_model = "  gpt-4o-mini  ";
   cfg.ocr_model = "  glm-ocr:latest  ";
   cfg.shortcuts.capture_region = "   ";
   cfg.appearance.accent = "  #AABBCC ";
@@ -60,6 +65,9 @@ TEST_CASE("AppConfig normalization trims URL slashes, model, and colors") {
   CHECK(norm.value().ollama_base_url == "https://ollama.example.com");
   REQUIRE(norm.value().model.has_value());
   CHECK(*norm.value().model == "llama3.2:latest");
+  CHECK(norm.value().openai_base_url == "http://127.0.0.1:9000/v1");
+  REQUIRE(norm.value().openai_model.has_value());
+  CHECK(*norm.value().openai_model == "gpt-4o-mini");
   CHECK(norm.value().ocr_model == "glm-ocr:latest");
   CHECK(norm.value().shortcuts.capture_region.empty());
   CHECK(norm.value().appearance.accent == "#aabbcc");
@@ -78,6 +86,14 @@ TEST_CASE("AppConfig rejects invalid URL, OCR settings, shortcuts, and appearanc
     for (const char* bad : {"", "ftp://localhost:11434", "localhost:11434", "http://host:99999"}) {
       AppConfig cfg;
       cfg.ollama_base_url = bad;
+      CHECK(cfg.normalized().is_err());
+    }
+  }
+
+  SUBCASE("Invalid OpenAI base URLs") {
+    for (const char* bad : {"", "ftp://api.openai.com/v1", "api.openai.com/v1"}) {
+      AppConfig cfg;
+      cfg.openai_base_url = bad;
       CHECK(cfg.normalized().is_err());
     }
   }
@@ -223,6 +239,14 @@ TEST_CASE("make_settings_snapshot applies SNIPPET_OLLAMA_MODEL override") {
   REQUIRE(env_snap.effective_model.has_value());
   CHECK(*env_snap.effective_model == "env-model:latest");
   CHECK(env_snap.model_source == ModelSource::Environment);
+
+  cfg.backend = Backend::OpenAI;
+  cfg.openai_model = "  custom-model  ";
+  const auto openai_snap = make_settings_snapshot(cfg, "ignored-env", false, true);
+  REQUIRE(openai_snap.effective_model.has_value());
+  CHECK(*openai_snap.effective_model == "custom-model");
+  CHECK(openai_snap.model_source == ModelSource::Settings);
+  CHECK(openai_snap.has_openai_api_key == true);
 }
 
 TEST_CASE("validate_search_api_key validates format, empties, whitespace, controls, and length") {

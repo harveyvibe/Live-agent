@@ -3,6 +3,7 @@
 
 #include "win32/hotkeys.hpp"
 #include "win32/ollama_provider.hpp"
+#include "win32/openai_provider.hpp"
 #include "win32/screen_capture.hpp"
 #include "win32/selection_capture.hpp"
 #include "win32/selection_replacement.hpp"
@@ -91,6 +92,24 @@ private:
                "{\"message\":{\"content\":\"WinHTTP!\"},\"done\":false}\n"
                "{\"message\":{\"content\":\"\"},\"done\":true,\"eval_count\":2,\"eval_duration\":"
                "500000000}\n";
+      } else if (request_line.find("GET /v1/models ") == 0) {
+        if (req.find("Authorization: Bearer test-token") == std::string::npos) {
+          const std::string unauth =
+              "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: "
+              "35\r\nConnection: close\r\n\r\n{\"error\":{\"message\":\"Bad token\"}}";
+          send(client, unauth.data(), static_cast<int>(unauth.size()), 0);
+          closesocket(client);
+          continue;
+        }
+        body = R"({"object":"list","data":[{"id":"demo-model-1"},{"id":"demo-model-2"}]})";
+      } else if (request_line.find("POST /v1/chat/completions ") == 0) {
+        content_type = "text/event-stream";
+        body = "data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n"
+               "data: {\"choices\":[{\"delta\":{\"content\":\"OpenAI!\"}}]}\n\n"
+               "data: [DONE]\n\n";
+      } else if (request_line.find("POST /v1-json/chat/completions ") == 0) {
+        content_type = "application/json";
+        body = R"({"choices":[{"message":{"role":"assistant","content":"Non-stream OK"}}]})";
       } else if (request_line.find("GET /api/slow ") == 0) {
         const std::string hdr = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: "
                                 "100\r\nConnection: close\r\n\r\n";
@@ -311,4 +330,60 @@ TEST_CASE("win32 WinHttpClient and OllamaProvider loopback integration") {
   canceller.join();
   REQUIRE(slow_res.is_err());
   CHECK(slow_res.error().kind == snippet::core::HttpError::Kind::Cancelled);
+}
+
+TEST_CASE("win32 OpenAiProvider loopback SSE, JSON fallback, and Bearer auth integration") {
+  REQUIRE(snippet::win32::WinHttpClient::verify_session_available());
+
+  LoopbackHttpServer server;
+  snippet::win32::WinHttpClient http;
+
+  // Missing token fails with 401.
+  auto unauth_prov = snippet::win32::OpenAiProvider::create(http, server.base_url() + "/v1");
+  REQUIRE(unauth_prov.is_ok());
+  auto unauth_models = unauth_prov.value().list_models();
+  REQUIRE(unauth_models.is_err());
+  CHECK(unauth_models.error().message.find("401") != std::string::npos);
+
+  // Valid Bearer token lists models and streams SSE chat.
+  auto prov_res =
+      snippet::win32::OpenAiProvider::create(http, server.base_url() + "/v1/", "test-token");
+  REQUIRE(prov_res.is_ok());
+  auto& provider = prov_res.value();
+
+  auto models = provider.list_models();
+  REQUIRE(models.is_ok());
+  REQUIRE(models.value().size() == 2u);
+  CHECK(models.value()[0].name == "demo-model-1");
+
+  snippet::core::CancellationToken cancel;
+  snippet::core::GenerationRequest req;
+  req.model = "demo-model-1";
+  req.messages.push_back(
+      {snippet::core::ChatRole::User, "hi", std::nullopt, {}, std::nullopt, std::nullopt});
+  std::string streamed;
+  auto reply = provider.stream_chat(req, cancel,
+                                    [&](const snippet::core::GenerationEvent& ev) {
+                                      if (ev.kind == snippet::core::GenerationEventKind::Delta)
+                                        streamed.append(ev.text);
+                                    },
+                                    {});
+  REQUIRE(reply.is_ok());
+  CHECK(streamed == "Hello OpenAI!");
+  CHECK(reply.value().content == "Hello OpenAI!");
+
+  // Non-streaming JSON fallback endpoint works seamlessly too.
+  auto json_prov = snippet::win32::OpenAiProvider::create(http, server.base_url() + "/v1-json");
+  REQUIRE(json_prov.is_ok());
+  std::string non_streamed;
+  auto json_reply =
+      json_prov.value().stream_chat(req, cancel,
+                                    [&](const snippet::core::GenerationEvent& ev) {
+                                      if (ev.kind == snippet::core::GenerationEventKind::Delta)
+                                        non_streamed.append(ev.text);
+                                    },
+                                    {});
+  REQUIRE(json_reply.is_ok());
+  CHECK(non_streamed == "Non-stream OK");
+  CHECK(json_reply.value().content == "Non-stream OK");
 }

@@ -1,5 +1,7 @@
 #include "win32/antigravity_provider.hpp"
 
+#include "core/skills.hpp"
+
 #include <algorithm>
 #include <fstream>
 
@@ -35,7 +37,46 @@ fs::path token_file(const fs::path& gemini_dir) {
   return gemini_dir / L"antigravity-acp" / L"antigravity-oauth-token";
 }
 
+// Mirrors ONLY SKILL.md files from skills_dir into workspace/.agents/skills/ so the voice agent
+// can read skills on demand without seeing any other user files.
+bool sync_workspace_skills(const fs::path& workspace, const fs::path& skills_dir) {
+  std::error_code ec;
+  const fs::path target_root = workspace / L".agents" / L"skills";
+  fs::remove_all(target_root, ec);
+  if (skills_dir.empty())
+    return false;
+
+  const auto discovered = core::skills::discover_skills(skills_dir);
+  if (discovered.empty())
+    return false;
+
+  bool copied_any = false;
+  for (const auto& s : discovered) {
+    const fs::path dest_dir = target_root / utf8_to_wide(s.dir_name);
+    fs::create_directories(dest_dir, ec);
+    if (ec)
+      continue;
+    fs::copy_file(s.skill_file, dest_dir / L"SKILL.md", fs::copy_options::overwrite_existing, ec);
+    if (!ec)
+      copied_any = true;
+  }
+  return copied_any;
+}
+
+std::size_t non_system_message_count(const std::vector<core::ChatMessage>& messages) {
+  std::size_t count = 0;
+  for (const auto& m : messages) {
+    if (m.role != core::ChatRole::System)
+      ++count;
+  }
+  return count;
+}
+
 } // namespace
+
+fs::path default_skills_dir() {
+  return app_config_dir() / L"skills";
+}
 
 AntigravityOptions discover_antigravity(const std::string& account_dir, bool web_search) {
   AntigravityOptions out;
@@ -72,6 +113,17 @@ AntigravityOptions discover_antigravity(const std::string& account_dir, bool web
   return out;
 }
 
+AntigravityOptions discover_antigravity_voice(const std::string& account_dir, bool web_search,
+                                              const fs::path& skills_dir,
+                                              std::string voice_persona) {
+  AntigravityOptions out = discover_antigravity(account_dir, web_search);
+  out.workspace = app_config_dir() / L"agy-voice-workspace";
+  out.voice_mode = true;
+  out.skills_dir = skills_dir.empty() ? default_skills_dir() : skills_dir;
+  out.voice_persona = std::move(voice_persona);
+  return out;
+}
+
 AntigravityProvider::AntigravityProvider(AntigravityOptions options)
     : options_(std::move(options)) {
   if (options_.accounts.empty())
@@ -80,6 +132,13 @@ AntigravityProvider::AntigravityProvider(AntigravityOptions options)
 
 AntigravityProvider::~AntigravityProvider() {
   stop_process();
+}
+
+void AntigravityProvider::reset_session() {
+  std::unique_lock guard(mutex_);
+  active_session_id_.clear();
+  active_session_model_.clear();
+  active_session_turns_ = 0;
 }
 
 bool AntigravityProvider::lock(std::unique_lock<std::timed_mutex>& guard,
@@ -95,9 +154,18 @@ AntigravityProvider::Status AntigravityProvider::start_process() {
   std::error_code ec;
   const fs::path agent_dir = options_.workspace / L".agents" / L"agents";
   fs::create_directories(agent_dir, ec);
+  has_skills_ =
+      options_.voice_mode && sync_workspace_skills(options_.workspace, options_.skills_dir);
+  const std::string_view agent_name = options_.voice_mode ? acp::kVoiceAgentName : acp::kAgentName;
   {
-    std::ofstream agent(agent_dir / L"templlm.md", std::ios::binary | std::ios::trunc);
-    agent << acp::agent_definition(options_.web_search);
+    const fs::path agent_file = agent_dir / (utf8_to_wide(agent_name) + L".md");
+    std::ofstream agent(agent_file, std::ios::binary | std::ios::trunc);
+    if (options_.voice_mode) {
+      agent << acp::voice_agent_definition(options_.web_search, has_skills_,
+                                           options_.voice_persona);
+    } else {
+      agent << acp::agent_definition(options_.web_search);
+    }
     if (!agent)
       return Status::err(failed("Could not write the Antigravity agent definition."));
   }
@@ -116,8 +184,7 @@ AntigravityProvider::Status AntigravityProvider::start_process() {
   HANDLE nul =
       CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_WRITE, &inherit, OPEN_EXISTING, 0, nullptr);
 
-  std::wstring command = quoted(options_.executable) + L" acp --agent " +
-                         utf8_to_wide(acp::kAgentName) +
+  std::wstring command = quoted(options_.executable) + L" acp --agent " + utf8_to_wide(agent_name) +
                          L" --include-default-customizations=false --log-file " +
                          quoted(options_.workspace / L"acp.log");
   const fs::path& dir = options_.accounts[account_].gemini_dir;
@@ -168,6 +235,9 @@ void AntigravityProvider::stop_process() {
   close_handle(output_);
   buffer_.clear();
   initialized_ = false;
+  active_session_id_.clear();
+  active_session_model_.clear();
+  active_session_turns_ = 0;
 }
 
 AntigravityProvider::Status AntigravityProvider::write_line(const std::string& line) {
@@ -276,26 +346,43 @@ core::Result<std::string, ProviderError> AntigravityProvider::run_turn(
   if (auto ready = ensure_started(cancellation); !ready)
     return Text::err(ready.error());
 
-  auto session = call("session/new",
-                      {{"cwd", wide_to_utf8(options_.workspace.wstring())},
-                       {"mcpServers", nlohmann::json::array()}},
-                      cancellation);
-  if (!session)
-    return Text::err(session.error());
-  if (!session.value().contains("sessionId") || !session.value().at("sessionId").is_string())
-    return Text::err(failed("Antigravity did not open a session."));
-  const std::string session_id = session.value().at("sessionId").get<std::string>();
+  const std::size_t non_sys = non_system_message_count(request.messages);
+  const bool is_followup = non_sys > 1;
+  bool reusing_session = is_followup && !active_session_id_.empty() &&
+                         active_session_model_ == request.model && active_session_turns_ > 0;
 
-  auto selected = call("session/set_model", {{"sessionId", session_id}, {"modelId", request.model}},
-                       cancellation);
-  if (!selected)
-    return Text::err(selected.error());
+  if (!reusing_session) {
+    active_session_id_.clear();
+    active_session_model_.clear();
+    active_session_turns_ = 0;
 
+    auto session = call("session/new",
+                        {{"cwd", wide_to_utf8(options_.workspace.wstring())},
+                         {"mcpServers", nlohmann::json::array()}},
+                        cancellation);
+    if (!session)
+      return Text::err(session.error());
+    if (!session.value().contains("sessionId") || !session.value().at("sessionId").is_string())
+      return Text::err(failed("Antigravity did not open a session."));
+    active_session_id_ = session.value().at("sessionId").get<std::string>();
+
+    auto selected =
+        call("session/set_model", {{"sessionId", active_session_id_}, {"modelId", request.model}},
+             cancellation);
+    if (!selected) {
+      active_session_id_.clear();
+      return Text::err(selected.error());
+    }
+    active_session_model_ = request.model;
+  }
+
+  const std::string session_id = active_session_id_;
   std::string answer;
   auto on_update = [&](const acp::Message& m) -> Status {
     if (m.session_id != session_id)
       return Status::ok();
-    if (m.kind == acp::MessageKind::ToolCall && !acp::tool_allowed(m.text, options_.web_search)) {
+    if (m.kind == acp::MessageKind::ToolCall &&
+        !acp::tool_allowed(m.text, options_.web_search, has_skills_)) {
       blocked = true;
       return Status::err(
           failed("Stopped: the model tried to use a blocked tool (" + m.text + ")."));
@@ -310,16 +397,29 @@ core::Result<std::string, ProviderError> AntigravityProvider::run_turn(
   };
 
   auto done = call("session/prompt",
-                   {{"sessionId", session_id}, {"prompt", acp::prompt_blocks(request.messages)}},
+                   {{"sessionId", session_id},
+                    {"prompt", acp::prompt_blocks_for_turn(request.messages, reusing_session)}},
                    cancellation, on_update);
   if (!done) {
     if (done.error().kind == ProviderError::Kind::Cancelled) {
       (void)write_line(acp::notification_line("session/cancel", {{"sessionId", session_id}}));
     }
+    active_session_id_.clear();
+    active_session_model_.clear();
+    active_session_turns_ = 0;
+    if (reusing_session && !emitted && !blocked &&
+        done.error().kind != ProviderError::Kind::Cancelled) {
+      return run_turn(request, cancellation, on_event, emitted, blocked);
+    }
     return Text::err(done.error());
   }
-  if (answer.empty())
+  if (answer.empty()) {
+    active_session_id_.clear();
+    active_session_model_.clear();
+    active_session_turns_ = 0;
     return Text::err(failed("Antigravity returned an empty reply."));
+  }
+  ++active_session_turns_;
   return Text::ok(std::move(answer));
 }
 

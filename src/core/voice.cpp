@@ -1,0 +1,687 @@
+#include "core/voice.hpp"
+
+#include "core/url.hpp"
+#include "core/utf8.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstring>
+
+namespace snippet::core {
+namespace {
+
+bool is_loopback(std::string_view endpoint) {
+  const auto parsed = url::parse_http_url(endpoint);
+  if (!parsed)
+    return false;
+  const auto& host = parsed.value().host;
+  return host == "127.0.0.1" || host == "localhost" || host == "::1";
+}
+
+std::string trim_trailing_slashes(std::string_view raw) {
+  std::string out(utf8::trim_ascii(raw));
+  while (!out.empty() && out.back() == '/') {
+    out.pop_back();
+  }
+  return out;
+}
+
+bool decode_utf8_codepoint(std::string_view text, std::size_t& idx, std::uint32_t& cp) {
+  if (idx >= text.size())
+    return false;
+  const auto b0 = static_cast<unsigned char>(text[idx]);
+  if (b0 < 0x80) {
+    cp = b0;
+    ++idx;
+    return true;
+  }
+  if ((b0 & 0xE0) == 0xC0 && idx + 1 < text.size()) {
+    const auto b1 = static_cast<unsigned char>(text[idx + 1]);
+    if ((b1 & 0xC0) == 0x80) {
+      cp = (static_cast<std::uint32_t>(b0 & 0x1F) << 6) | static_cast<std::uint32_t>(b1 & 0x3F);
+      idx += 2;
+      return true;
+    }
+  } else if ((b0 & 0xF0) == 0xE0 && idx + 2 < text.size()) {
+    const auto b1 = static_cast<unsigned char>(text[idx + 1]);
+    const auto b2 = static_cast<unsigned char>(text[idx + 2]);
+    if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80) {
+      cp = (static_cast<std::uint32_t>(b0 & 0x0F) << 12) |
+           (static_cast<std::uint32_t>(b1 & 0x3F) << 6) | static_cast<std::uint32_t>(b2 & 0x3F);
+      idx += 3;
+      return true;
+    }
+  } else if ((b0 & 0xF8) == 0xF0 && idx + 3 < text.size()) {
+    const auto b1 = static_cast<unsigned char>(text[idx + 1]);
+    const auto b2 = static_cast<unsigned char>(text[idx + 2]);
+    const auto b3 = static_cast<unsigned char>(text[idx + 3]);
+    if ((b1 & 0xC0) == 0x80 && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) {
+      cp = (static_cast<std::uint32_t>(b0 & 0x07) << 18) |
+           (static_cast<std::uint32_t>(b1 & 0x3F) << 12) |
+           (static_cast<std::uint32_t>(b2 & 0x3F) << 6) | static_cast<std::uint32_t>(b3 & 0x3F);
+      idx += 4;
+      return true;
+    }
+  }
+  cp = b0;
+  ++idx;
+  return true;
+}
+
+bool is_vietnamese_codepoint(std::uint32_t cp) {
+  // Vietnamese Latin Extended Additional block (Ạ..ỹ)
+  if (cp >= 0x1EA0 && cp <= 0x1EF9)
+    return true;
+  // Uniquely Vietnamese letters: Ă/ă, Đ/đ, Ĩ/ĩ, Ũ/ũ, Ơ/ơ, Ư/ư
+  if (cp == 0x0102 || cp == 0x0103 || cp == 0x0110 || cp == 0x0111 || cp == 0x0128 ||
+      cp == 0x0129 || cp == 0x0168 || cp == 0x0169 || cp == 0x01A0 || cp == 0x01A1 ||
+      cp == 0x01AF || cp == 0x01B0) {
+    return true;
+  }
+  // Common Vietnamese tone-marked Latin-1 vowels (àáâãèéêìíòóôõùúý + uppercase)
+  switch (cp) {
+  case 0x00C0:
+  case 0x00C1:
+  case 0x00C2:
+  case 0x00C3:
+  case 0x00C8:
+  case 0x00C9:
+  case 0x00CA:
+  case 0x00CC:
+  case 0x00CD:
+  case 0x00D2:
+  case 0x00D3:
+  case 0x00D4:
+  case 0x00D5:
+  case 0x00D9:
+  case 0x00DA:
+  case 0x00DD:
+  case 0x00E0:
+  case 0x00E1:
+  case 0x00E2:
+  case 0x00E3:
+  case 0x00E8:
+  case 0x00E9:
+  case 0x00EA:
+  case 0x00EC:
+  case 0x00ED:
+  case 0x00F2:
+  case 0x00F3:
+  case 0x00F4:
+  case 0x00F5:
+  case 0x00F9:
+  case 0x00FA:
+  case 0x00FD:
+    return true;
+  default:
+    return false;
+  }
+}
+
+bool is_abbreviation_before_dot(std::string_view buf, std::size_t dot_pos) {
+  if (dot_pos == 0)
+    return false;
+  // Numbers like 3.14 or versions like v3.0
+  if (dot_pos + 1 < buf.size() && std::isdigit(static_cast<unsigned char>(buf[dot_pos + 1])) &&
+      std::isdigit(static_cast<unsigned char>(buf[dot_pos - 1]))) {
+    return true;
+  }
+  std::size_t start = dot_pos;
+  while (start > 0 && std::isalpha(static_cast<unsigned char>(buf[start - 1]))) {
+    --start;
+  }
+  const std::string word = utf8::to_ascii_lower(buf.substr(start, dot_pos - start));
+  static constexpr std::array<std::string_view, 11> kAbbrevs = {
+      "mr", "mrs", "ms", "dr", "vs", "eg", "ie", "tp", "ths", "ts", "st",
+  };
+  for (std::string_view abbr : kAbbrevs) {
+    if (word == abbr)
+      return true;
+  }
+  // Single initial letter like "e.g." or "U.S."
+  if (word.size() == 1 && start >= 2 && buf[start - 1] == '.') {
+    return true;
+  }
+  return false;
+}
+
+void write_le16(std::vector<std::uint8_t>& out, std::uint16_t v) {
+  out.push_back(static_cast<std::uint8_t>(v & 0xFF));
+  out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFF));
+}
+
+void write_le32(std::vector<std::uint8_t>& out, std::uint32_t v) {
+  out.push_back(static_cast<std::uint8_t>(v & 0xFF));
+  out.push_back(static_cast<std::uint8_t>((v >> 8) & 0xFF));
+  out.push_back(static_cast<std::uint8_t>((v >> 16) & 0xFF));
+  out.push_back(static_cast<std::uint8_t>((v >> 24) & 0xFF));
+}
+
+std::string extract_error_detail(const HttpResponse& resp) {
+  const auto j = nlohmann::json::parse(resp.body, nullptr, false);
+  if (!j.is_discarded() && j.is_object()) {
+    if (j.contains("detail") && j.at("detail").is_string())
+      return j.at("detail").get<std::string>();
+    if (j.contains("error") && j.at("error").is_object() && j.at("error").contains("message") &&
+        j.at("error").at("message").is_string()) {
+      return j.at("error").at("message").get<std::string>();
+    }
+    if (j.contains("error") && j.at("error").is_string())
+      return j.at("error").get<std::string>();
+  }
+  return {};
+}
+
+} // namespace
+
+std::string to_string(TtsRouting routing) {
+  switch (routing) {
+  case TtsRouting::Auto:
+    return "auto";
+  case TtsRouting::VieNeu:
+    return "vieneu";
+  case TtsRouting::Kokoro:
+    return "kokoro";
+  case TtsRouting::Custom:
+    return "custom";
+  }
+  return "auto";
+}
+
+Result<VoiceConfig> VoiceConfig::normalized() const {
+  VoiceConfig copy = *this;
+
+  copy.stt_base_url = trim_trailing_slashes(copy.stt_base_url);
+  if (copy.stt_base_url.empty()) {
+    copy.stt_base_url = std::string(kDefaultVoiceBaseUrl);
+  }
+  if (!url::parse_http_url(copy.stt_base_url)) {
+    return Result<VoiceConfig>::err("Enter a valid http:// or https:// STT server address.");
+  }
+
+  copy.tts_base_url = trim_trailing_slashes(copy.tts_base_url);
+  if (copy.tts_base_url.empty()) {
+    copy.tts_base_url = std::string(kDefaultVoiceBaseUrl);
+  }
+  if (!url::parse_http_url(copy.tts_base_url)) {
+    return Result<VoiceConfig>::err("Enter a valid http:// or https:// TTS server address.");
+  }
+
+  copy.stt_model = std::string(utf8::trim_ascii(copy.stt_model));
+  if (copy.stt_model.empty()) {
+    copy.stt_model = std::string(kDefaultSttModel);
+  }
+
+  copy.tts_model = std::string(utf8::trim_ascii(copy.tts_model));
+  if (copy.tts_model.empty()) {
+    copy.tts_model = std::string(kDefaultTtsModel);
+  }
+
+  copy.tts_voice_vi = std::string(utf8::trim_ascii(copy.tts_voice_vi));
+  if (copy.tts_voice_vi.empty()) {
+    copy.tts_voice_vi = std::string(kDefaultTtsVoiceVi);
+  }
+
+  copy.tts_voice_en = std::string(utf8::trim_ascii(copy.tts_voice_en));
+  if (copy.tts_voice_en.empty()) {
+    copy.tts_voice_en = std::string(kDefaultTtsVoiceEn);
+  }
+
+  copy.tts_voice_custom = std::string(utf8::trim_ascii(copy.tts_voice_custom));
+  copy.python_path = std::string(utf8::trim_ascii(copy.python_path));
+  copy.skills_dir = std::string(utf8::trim_ascii(copy.skills_dir));
+  copy.custom_system_prompt = std::string(utf8::trim_ascii(copy.custom_system_prompt));
+
+  if (!std::isfinite(copy.tts_speed) || copy.tts_speed < kMinTtsSpeed ||
+      copy.tts_speed > kMaxTtsSpeed) {
+    return Result<VoiceConfig>::err("TTS speed must be between 0.5 and 2.0.");
+  }
+  if (copy.vad_silence_ms < kMinVadSilenceMs || copy.vad_silence_ms > kMaxVadSilenceMs) {
+    return Result<VoiceConfig>::err("Voice silence timeout must be between 300 and 3000 ms.");
+  }
+  if (!std::isfinite(copy.vad_threshold) || copy.vad_threshold < kMinVadThreshold ||
+      copy.vad_threshold > kMaxVadThreshold) {
+    return Result<VoiceConfig>::err("Voice sensitivity threshold must be between 0.002 and 0.25.");
+  }
+
+  return Result<VoiceConfig>::ok(std::move(copy));
+}
+
+void to_json(nlohmann::json& j, const VoiceConfig& v) {
+  j = nlohmann::json{
+      {"autoStartSidecar", v.auto_start_sidecar},
+      {"sttBaseUrl", v.stt_base_url},
+      {"sttModel", v.stt_model},
+      {"ttsBaseUrl", v.tts_base_url},
+      {"ttsRouting", to_string(v.tts_routing)},
+      {"ttsModel", v.tts_model},
+      {"ttsVoiceVi", v.tts_voice_vi},
+      {"ttsVoiceEn", v.tts_voice_en},
+      {"ttsVoiceCustom", v.tts_voice_custom},
+      {"ttsSpeed", v.tts_speed},
+      {"voiceWebSearch", v.voice_web_search},
+      {"voiceBargeIn", v.voice_barge_in},
+      {"vadSilenceMs", v.vad_silence_ms},
+      {"vadThreshold", v.vad_threshold},
+      {"pythonPath", v.python_path},
+      {"skillsDir", v.skills_dir},
+      {"customSystemPrompt", v.custom_system_prompt},
+  };
+}
+
+void from_json(const nlohmann::json& j, VoiceConfig& v) {
+  v = VoiceConfig{};
+  if (!j.is_object())
+    return;
+  auto read_str = [&](const char* key, std::string& dst) {
+    if (j.contains(key) && j.at(key).is_string())
+      dst = j.at(key).get<std::string>();
+  };
+  auto read_bool = [&](const char* key, bool& dst) {
+    if (j.contains(key) && j.at(key).is_boolean())
+      dst = j.at(key).get<bool>();
+  };
+
+  read_bool("autoStartSidecar", v.auto_start_sidecar);
+  read_str("sttBaseUrl", v.stt_base_url);
+  read_str("sttModel", v.stt_model);
+  read_str("ttsBaseUrl", v.tts_base_url);
+  if (j.contains("ttsRouting") && j.at("ttsRouting").is_string()) {
+    const std::string r = utf8::to_ascii_lower(j.at("ttsRouting").get<std::string>());
+    if (r == "vieneu")
+      v.tts_routing = TtsRouting::VieNeu;
+    else if (r == "kokoro")
+      v.tts_routing = TtsRouting::Kokoro;
+    else if (r == "custom")
+      v.tts_routing = TtsRouting::Custom;
+    else
+      v.tts_routing = TtsRouting::Auto;
+  }
+  read_str("ttsModel", v.tts_model);
+  read_str("ttsVoiceVi", v.tts_voice_vi);
+  read_str("ttsVoiceEn", v.tts_voice_en);
+  read_str("ttsVoiceCustom", v.tts_voice_custom);
+  if (j.contains("ttsSpeed") && j.at("ttsSpeed").is_number())
+    v.tts_speed = j.at("ttsSpeed").get<double>();
+  read_bool("voiceWebSearch", v.voice_web_search);
+  read_bool("voiceBargeIn", v.voice_barge_in);
+  if (j.contains("vadSilenceMs") && j.at("vadSilenceMs").is_number_unsigned())
+    v.vad_silence_ms = j.at("vadSilenceMs").get<std::uint32_t>();
+  if (j.contains("vadThreshold") && j.at("vadThreshold").is_number())
+    v.vad_threshold = j.at("vadThreshold").get<double>();
+  read_str("pythonPath", v.python_path);
+  read_str("skillsDir", v.skills_dir);
+  read_str("customSystemPrompt", v.custom_system_prompt);
+}
+
+namespace voice {
+
+SpeechLanguage detect_speech_language(std::string_view text) {
+  std::size_t idx = 0;
+  std::uint32_t cp = 0;
+  while (decode_utf8_codepoint(text, idx, cp)) {
+    if (is_vietnamese_codepoint(cp)) {
+      return SpeechLanguage::Vietnamese;
+    }
+  }
+  return SpeechLanguage::English;
+}
+
+TtsTarget resolve_tts_target(const VoiceConfig& config, std::string_view sentence) {
+  const SpeechLanguage detected = detect_speech_language(sentence);
+  switch (config.tts_routing) {
+  case TtsRouting::VieNeu:
+    return TtsTarget{"vieneu", config.tts_voice_vi.empty() ? "auto" : config.tts_voice_vi,
+                     SpeechLanguage::Vietnamese};
+  case TtsRouting::Kokoro:
+    return TtsTarget{"kokoro", config.tts_voice_en.empty() ? "af_heart" : config.tts_voice_en,
+                     SpeechLanguage::English};
+  case TtsRouting::Custom: {
+    const std::string model = config.tts_model.empty() ? "tts-1" : config.tts_model;
+    const std::string voice = !config.tts_voice_custom.empty()           ? config.tts_voice_custom
+                              : (detected == SpeechLanguage::Vietnamese) ? config.tts_voice_vi
+                                                                         : config.tts_voice_en;
+    return TtsTarget{model, voice.empty() ? "alloy" : voice, detected};
+  }
+  case TtsRouting::Auto:
+  default:
+    if (detected == SpeechLanguage::Vietnamese) {
+      return TtsTarget{"vieneu", config.tts_voice_vi.empty() ? "auto" : config.tts_voice_vi,
+                       SpeechLanguage::Vietnamese};
+    }
+    return TtsTarget{"kokoro", config.tts_voice_en.empty() ? "af_heart" : config.tts_voice_en,
+                     SpeechLanguage::English};
+  }
+}
+
+std::string sanitize_for_speech(std::string_view text) {
+  std::string s = utf8::normalize_lf(text);
+
+  // Strip fenced code blocks (```...```) so raw code is not read character by character.
+  std::string no_fences;
+  no_fences.reserve(s.size());
+  std::size_t pos = 0;
+  while (pos < s.size()) {
+    const std::size_t fence = s.find("```", pos);
+    if (fence == std::string::npos) {
+      no_fences.append(s.substr(pos));
+      break;
+    }
+    no_fences.append(s.substr(pos, fence - pos));
+    const std::size_t close = s.find("```", fence + 3);
+    if (close == std::string::npos) {
+      break;
+    }
+    no_fences.push_back(' ');
+    pos = close + 3;
+  }
+
+  // Convert markdown links [label](url) -> label.
+  std::string no_links;
+  no_links.reserve(no_fences.size());
+  pos = 0;
+  while (pos < no_fences.size()) {
+    if (no_fences[pos] == '[') {
+      const std::size_t rb = no_fences.find(']', pos + 1);
+      if (rb != std::string::npos && rb + 1 < no_fences.size() && no_fences[rb + 1] == '(') {
+        const std::size_t rp = no_fences.find(')', rb + 2);
+        if (rp != std::string::npos) {
+          no_links.append(no_fences.substr(pos + 1, rb - pos - 1));
+          pos = rp + 1;
+          continue;
+        }
+      }
+    }
+    no_links.push_back(no_fences[pos]);
+    ++pos;
+  }
+
+  // Strip heading prefixes, list bullets, and inline markdown / LaTeX symbols.
+  std::string cleaned;
+  cleaned.reserve(no_links.size());
+  bool at_line_start = true;
+  for (std::size_t i = 0; i < no_links.size(); ++i) {
+    const char c = no_links[i];
+    if (c == '\n') {
+      at_line_start = true;
+      if (!cleaned.empty() && cleaned.back() != ' ')
+        cleaned.push_back(' ');
+      continue;
+    }
+    if (at_line_start) {
+      if (c == ' ' || c == '\t' || c == '#' || c == '>')
+        continue;
+      if ((c == '-' || c == '*' || c == '+') && i + 1 < no_links.size() && no_links[i + 1] == ' ') {
+        ++i;
+        continue;
+      }
+      at_line_start = false;
+    }
+    if (c == '*' || c == '`' || c == '~' || c == '$') {
+      continue;
+    }
+    if (c == '_' &&
+        ((i + 1 < no_links.size() && no_links[i + 1] == '_') || i == 0 || no_links[i - 1] == ' ')) {
+      continue;
+    }
+    cleaned.push_back(c);
+  }
+
+  // Collapse consecutive whitespace.
+  std::string out;
+  out.reserve(cleaned.size());
+  bool prev_space = true;
+  for (char c : cleaned) {
+    const bool is_ws = (c == ' ' || c == '\t' || c == '\r' || c == '\n');
+    if (is_ws) {
+      if (!prev_space) {
+        out.push_back(' ');
+        prev_space = true;
+      }
+    } else {
+      out.push_back(c);
+      prev_space = false;
+    }
+  }
+  while (!out.empty() && out.back() == ' ') {
+    out.pop_back();
+  }
+  return out;
+}
+
+std::vector<std::string> SentenceChunker::push(std::string_view delta) {
+  std::vector<std::string> emitted;
+  buffer_.append(delta);
+
+  while (true) {
+    std::size_t cut = std::string::npos;
+    for (std::size_t i = 0; i < buffer_.size(); ++i) {
+      const char c = buffer_[i];
+      if (c == '\n') {
+        cut = i + 1;
+        break;
+      }
+      if (c == '!' || c == '?') {
+        // Consume repeated punctuation like "!!" or "?!"
+        std::size_t end = i + 1;
+        while (end < buffer_.size() && (buffer_[end] == '!' || buffer_[end] == '?')) {
+          ++end;
+        }
+        if (end < buffer_.size() &&
+            (buffer_[end] == ' ' || buffer_[end] == '\n' || buffer_[end] == '"' ||
+             buffer_[end] == '\'' || buffer_[end] == ')')) {
+          cut = end + 1;
+          break;
+        }
+      }
+      if (c == '.') {
+        // Ellipsis "..."
+        if (i + 2 < buffer_.size() && buffer_[i + 1] == '.' && buffer_[i + 2] == '.') {
+          if (i + 3 < buffer_.size() && (buffer_[i + 3] == ' ' || buffer_[i + 3] == '\n')) {
+            cut = i + 4;
+            break;
+          }
+          i += 2;
+          continue;
+        }
+        if (!is_abbreviation_before_dot(buffer_, i) && i + 1 < buffer_.size() &&
+            (buffer_[i + 1] == ' ' || buffer_[i + 1] == '\n' || buffer_[i + 1] == '"' ||
+             buffer_[i + 1] == '\'' || buffer_[i + 1] == ')')) {
+          cut = i + 2;
+          break;
+        }
+      }
+      // UTF-8 horizontal ellipsis U+2026 (E2 80 A6)
+      if (i + 2 < buffer_.size() && static_cast<unsigned char>(buffer_[i]) == 0xE2 &&
+          static_cast<unsigned char>(buffer_[i + 1]) == 0x80 &&
+          static_cast<unsigned char>(buffer_[i + 2]) == 0xA6) {
+        if (i + 3 < buffer_.size() && (buffer_[i + 3] == ' ' || buffer_[i + 3] == '\n')) {
+          cut = i + 4;
+          break;
+        }
+      }
+    }
+
+    // Break very long streaming sentences at a clause boundary so TTS starts smoothly.
+    if (cut == std::string::npos && buffer_.size() >= 180) {
+      for (std::size_t i = 100; i < buffer_.size(); ++i) {
+        if ((buffer_[i] == ',' || buffer_[i] == ';' || buffer_[i] == ':') &&
+            i + 1 < buffer_.size() && buffer_[i + 1] == ' ') {
+          cut = i + 2;
+          break;
+        }
+      }
+    }
+
+    if (cut == std::string::npos)
+      break;
+
+    std::string chunk = sanitize_for_speech(std::string_view(buffer_).substr(0, cut));
+    buffer_.erase(0, cut);
+    if (!chunk.empty()) {
+      emitted.push_back(std::move(chunk));
+    }
+  }
+
+  return emitted;
+}
+
+std::optional<std::string> SentenceChunker::flush() {
+  std::string tail = sanitize_for_speech(buffer_);
+  buffer_.clear();
+  if (tail.empty())
+    return std::nullopt;
+  return tail;
+}
+
+void SentenceChunker::reset() {
+  buffer_.clear();
+}
+
+std::vector<std::uint8_t> encode_wav_pcm16(std::span<const std::int16_t> samples,
+                                           std::uint32_t sample_rate, std::uint16_t channels) {
+  const std::uint16_t ch = channels == 0 ? 1 : channels;
+  const std::uint16_t bits_per_sample = 16;
+  const std::uint16_t block_align = static_cast<std::uint16_t>(ch * (bits_per_sample / 8));
+  const std::uint32_t byte_rate = sample_rate * block_align;
+  const std::uint32_t data_bytes =
+      static_cast<std::uint32_t>(samples.size() * sizeof(std::int16_t));
+  const std::uint32_t riff_size = 36 + data_bytes;
+
+  std::vector<std::uint8_t> out;
+  out.reserve(44 + data_bytes);
+  out.insert(out.end(), {'R', 'I', 'F', 'F'});
+  write_le32(out, riff_size);
+  out.insert(out.end(), {'W', 'A', 'V', 'E'});
+  out.insert(out.end(), {'f', 'm', 't', ' '});
+  write_le32(out, 16); // PCM fmt chunk size
+  write_le16(out, 1);  // PCM format
+  write_le16(out, ch);
+  write_le32(out, sample_rate);
+  write_le32(out, byte_rate);
+  write_le16(out, block_align);
+  write_le16(out, bits_per_sample);
+  out.insert(out.end(), {'d', 'a', 't', 'a'});
+  write_le32(out, data_bytes);
+
+  const std::size_t old_size = out.size();
+  out.resize(old_size + data_bytes);
+  if (data_bytes > 0) {
+    std::memcpy(out.data() + old_size, samples.data(), data_bytes);
+  }
+  return out;
+}
+
+Result<std::string> transcribe_audio(HttpClient& http, const VoiceConfig& config,
+                                     std::span<const std::uint8_t> wav_bytes,
+                                     const std::optional<std::string>& api_key,
+                                     const CancellationToken& cancellation) {
+  if (wav_bytes.empty()) {
+    return Result<std::string>::err("No audio recorded.");
+  }
+
+  const std::string boundary = "----TempLLMVoiceBoundary7MA4YWxkTrZu0gW";
+  std::string body;
+  body.reserve(wav_bytes.size() + 512);
+
+  auto add_field = [&](std::string_view name, std::string_view value) {
+    body.append("--").append(boundary).append("\r\n");
+    body.append("Content-Disposition: form-data; name=\"").append(name).append("\"\r\n\r\n");
+    body.append(value).append("\r\n");
+  };
+
+  add_field("model",
+            config.stt_model.empty() ? kDefaultSttModel : std::string_view(config.stt_model));
+  add_field("response_format", "json");
+
+  body.append("--").append(boundary).append("\r\n");
+  body.append("Content-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n");
+  body.append("Content-Type: audio/wav\r\n\r\n");
+  body.append(reinterpret_cast<const char*>(wav_bytes.data()), wav_bytes.size());
+  body.append("\r\n--").append(boundary).append("--\r\n");
+
+  HttpRequest req;
+  req.method = "POST";
+  req.url = trim_trailing_slashes(config.stt_base_url) + "/audio/transcriptions";
+  req.disable_proxy = is_loopback(req.url);
+  req.headers.emplace_back("Content-Type", "multipart/form-data; boundary=" + boundary);
+  if (api_key.has_value() && !utf8::trim_ascii(*api_key).empty()) {
+    req.headers.emplace_back("Authorization", "Bearer " + std::string(utf8::trim_ascii(*api_key)));
+  }
+  req.body = std::move(body);
+  req.connect_timeout_ms = 5000;
+  req.timeout_ms = 90000;
+  req.max_response_bytes = 2 * 1024 * 1024;
+
+  auto resp = http.send(req, cancellation);
+  if (!resp) {
+    if (resp.error().kind == HttpError::Kind::Timeout)
+      return Result<std::string>::err("STT quá thời gian chờ. Bấm mic để thử lại.");
+    return Result<std::string>::err("STT request failed: " + resp.error().message);
+  }
+  if (resp.value().status_code < 200 || resp.value().status_code >= 300) {
+    const std::string detail = extract_error_detail(resp.value());
+    return Result<std::string>::err(
+        detail.empty() ? ("STT server returned HTTP " + std::to_string(resp.value().status_code))
+                       : ("STT error: " + detail));
+  }
+
+  const auto j = nlohmann::json::parse(resp.value().body, nullptr, false);
+  if (j.is_discarded() || !j.is_object() || !j.contains("text") || !j.at("text").is_string()) {
+    return Result<std::string>::err("STT server returned an invalid JSON response.");
+  }
+  return Result<std::string>::ok(std::string(utf8::trim_ascii(j.at("text").get<std::string>())));
+}
+
+Result<std::vector<std::uint8_t>> synthesize_speech(HttpClient& http, const VoiceConfig& config,
+                                                    std::string_view sentence,
+                                                    const std::optional<std::string>& api_key,
+                                                    const CancellationToken& cancellation) {
+  const std::string clean = sanitize_for_speech(sentence);
+  if (clean.empty()) {
+    return Result<std::vector<std::uint8_t>>::ok({});
+  }
+
+  const TtsTarget target = resolve_tts_target(config, clean);
+  const nlohmann::json payload = {
+      {"model", target.model},     {"input", clean},
+      {"voice", target.voice},     {"response_format", "wav"},
+      {"speed", config.tts_speed},
+  };
+
+  HttpRequest req;
+  req.method = "POST";
+  req.url = trim_trailing_slashes(config.tts_base_url) + "/audio/speech";
+  req.disable_proxy = is_loopback(req.url);
+  req.headers.emplace_back("Content-Type", "application/json");
+  if (api_key.has_value() && !utf8::trim_ascii(*api_key).empty()) {
+    req.headers.emplace_back("Authorization", "Bearer " + std::string(utf8::trim_ascii(*api_key)));
+  }
+  req.body = payload.dump();
+  req.connect_timeout_ms = 5000;
+  req.timeout_ms = 90000;
+  req.max_response_bytes = 16 * 1024 * 1024;
+
+  auto resp = http.send(req, cancellation);
+  if (!resp) {
+    return Result<std::vector<std::uint8_t>>::err("TTS request failed: " + resp.error().message);
+  }
+  if (resp.value().status_code < 200 || resp.value().status_code >= 300) {
+    const std::string detail = extract_error_detail(resp.value());
+    return Result<std::vector<std::uint8_t>>::err(
+        detail.empty() ? ("TTS server returned HTTP " + std::to_string(resp.value().status_code))
+                       : ("TTS error: " + detail));
+  }
+
+  const std::string& raw = resp.value().body;
+  std::vector<std::uint8_t> bytes(raw.size());
+  if (!raw.empty()) {
+    std::memcpy(bytes.data(), raw.data(), raw.size());
+  }
+  return Result<std::vector<std::uint8_t>>::ok(std::move(bytes));
+}
+
+} // namespace voice
+} // namespace snippet::core

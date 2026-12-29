@@ -9,7 +9,7 @@
 namespace snippet::core::templates {
 namespace {
 
-constexpr std::array<Template, 17> kCatalog = {{
+constexpr std::array<Template, 18> kCatalog = {{
     {TemplateId::Assistant, "assistant", prompts::raw::kASSISTANT},
     {TemplateId::RuntimeContext, "runtime-context", prompts::raw::kRUNTIME_CONTEXT},
     {TemplateId::Clock, "clock", prompts::raw::kCLOCK},
@@ -28,6 +28,7 @@ constexpr std::array<Template, 17> kCatalog = {{
     {TemplateId::Summarize, "actions/summarize", prompts::raw::kSUMMARIZE},
     {TemplateId::Refine, "actions/refine", prompts::raw::kREFINE},
     {TemplateId::Research, "actions/research", prompts::raw::kRESEARCH},
+    {TemplateId::Voice, "voice", prompts::raw::kVOICE},
 }};
 
 std::string normalize_template_text(std::string_view raw) {

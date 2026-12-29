@@ -26,6 +26,7 @@ SnippetApp::SnippetApp() = default;
 SnippetApp::~SnippetApp() {
   hotkeys_.unregister_all();
   tray_.destroy();
+  voice_bar_.reset();
   popup_.reset();
   if (host_hwnd_) {
     DestroyWindow(host_hwnd_);
@@ -47,7 +48,19 @@ LRESULT CALLBACK SnippetApp::host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARA
 
 LRESULT SnippetApp::handle_host_message(UINT msg, WPARAM wp, LPARAM lp) {
   if (focus_msg_ != 0 && msg == focus_msg_) {
-    open_popup_capture(std::nullopt);
+    if (popup_ && IsWindowVisible(popup_->hwnd())) {
+      ShowWindow(popup_->hwnd(), SW_SHOW);
+      SetWindowPos(popup_->hwnd(), HWND_TOPMOST, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+      BringWindowToTop(popup_->hwnd());
+      SetForegroundWindow(popup_->hwnd());
+    } else {
+      open_popup_capture(std::nullopt);
+    }
+    return 0;
+  }
+  if (taskbar_created_msg_ != 0 && msg == taskbar_created_msg_) {
+    tray_.create(host_hwnd_, app_icon_);
     return 0;
   }
 
@@ -66,6 +79,9 @@ LRESULT SnippetApp::handle_host_message(UINT msg, WPARAM wp, LPARAM lp) {
     switch (LOWORD(wp)) {
     case kTrayOpenPopup:
       open_popup_capture(std::nullopt);
+      return 0;
+    case kTrayVoiceChat:
+      open_voice_chat_flow();
       return 0;
     case kTrayCaptureScreen:
       capture_screen_flow();
@@ -102,6 +118,9 @@ void SnippetApp::handle_hotkey(int hotkey_id) {
   case win32::kHotkeyOpenPopup:
     open_popup_capture(std::nullopt);
     break;
+  case win32::kHotkeyVoiceChat:
+    open_voice_chat_flow();
+    break;
   case win32::kHotkeySummarize:
     open_popup_capture(core::QuickAction::Summarize);
     break;
@@ -133,6 +152,12 @@ void SnippetApp::open_popup_capture(std::optional<core::QuickAction> auto_action
   }
   if (popup_) {
     popup_->open_with_selection(sel, auto_action);
+  }
+}
+
+void SnippetApp::open_voice_chat_flow() {
+  if (voice_bar_) {
+    voice_bar_->open_or_barge_in();
   }
 }
 
@@ -198,12 +223,16 @@ void SnippetApp::attach_window_flow() {
 void SnippetApp::open_settings() {
   if (!store_ || !popup_)
     return;
+  const HWND owner = IsWindowVisible(popup_->hwnd()) ? popup_->hwnd() : nullptr;
   const auto theme =
       resolve_theme(settings_.config.appearance, win32::window_scale_factor(popup_->hwnd()));
-  show_settings_dialog_modal(popup_->hwnd(), *store_, theme,
+  show_settings_dialog_modal(owner, *store_, theme,
                              [this](const core::SettingsSnapshot& updated) {
                                settings_ = updated;
                                popup_->apply_settings(updated);
+                               if (voice_bar_) {
+                                 voice_bar_->apply_settings(updated);
+                               }
                                reload_hotkeys();
                              });
 }
@@ -215,7 +244,7 @@ void SnippetApp::reload_hotkeys() {
   }
 }
 
-int SnippetApp::run(HINSTANCE instance) {
+int SnippetApp::run(HINSTANCE instance, bool start_hidden) {
   if (!instance_guard_.is_primary()) {
     instance_guard_.notify_existing();
     return 0;
@@ -237,6 +266,7 @@ int SnippetApp::run(HINSTANCE instance) {
   }
 
   focus_msg_ = win32::SingleInstanceGuard::focus_message_id();
+  taskbar_created_msg_ = RegisterWindowMessageW(L"TaskbarCreated");
 
   WNDCLASSEXW wc{};
   wc.cbSize = sizeof(wc);
@@ -245,8 +275,10 @@ int SnippetApp::run(HINSTANCE instance) {
   wc.lpszClassName = kHostClass;
   RegisterClassExW(&wc);
 
-  host_hwnd_ = CreateWindowExW(0, kHostClass, L"SnippetHost", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr,
-                               instance, this);
+  // Use a hidden top-level tool window (not HWND_MESSAGE) so broadcast messages such as
+  // SingleInstanceGuard focus notifications and TaskbarCreated are delivered reliably.
+  host_hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kHostClass, L"SnippetHost",
+                               WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance, this);
   if (!host_hwnd_)
     return 1;
 
@@ -267,11 +299,18 @@ int SnippetApp::run(HINSTANCE instance) {
     return 1;
   }
 
+  voice_bar_ = std::make_unique<VoiceBar>();
+  if (!voice_bar_->create(app_icon_, settings_)) {
+    return 1;
+  }
+
   tray_.create(host_hwnd_, app_icon_);
   reload_hotkeys();
 
   if (!settings_.config.has_completed_onboarding) {
     open_settings();
+  } else if (!start_hidden) {
+    open_popup_capture(std::nullopt);
   }
 
   MSG msg{};
