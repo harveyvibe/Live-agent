@@ -90,6 +90,7 @@ private:
   std::string status_text_;
   HitZone hovered_ = HitZone::None;
   bool drag_override_ = false;
+  std::atomic<bool> mic_muted_{false};
   std::atomic<float> audio_level_{0.0f};
   float bar_heights_[11]{};
   std::uint32_t anim_tick_ = 0;

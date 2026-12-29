@@ -37,6 +37,17 @@ struct RecordedAudio {
 // microphone still delivers near-silent audio, so recording alone cannot tell it from a quiet room.
 [[nodiscard]] bool is_default_microphone_muted();
 
+// Clears the Windows mute of the default microphone. Only call this when the user asks for it.
+bool unmute_default_microphone();
+
+// Peak level at the microphone itself, before Windows processes it. Needs an open recording.
+[[nodiscard]] float default_microphone_peak();
+
+// After a mute, the Windows audio engine can keep handing silence to every app although the
+// microphone hears sound. Opening the device exclusively for a moment makes it start over. This
+// interrupts other apps that record, so only call it once the engine is known to be stuck.
+bool restart_microphone_stream();
+
 // Records a single voice utterance from the default Windows audio input device
 // using energy-based VAD that adapts to background noise, with pre-roll buffering and cancellation
 // support.
