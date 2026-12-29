@@ -60,6 +60,7 @@ LOGGER = logging.getLogger("templlm.voice")
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8765
 DEFAULT_WHISPER_MODEL = "small"
+DEFAULT_WHISPER_ALLOWED_LANGUAGES: Tuple[str, ...] = ("vi", "en")
 DEFAULT_KOKORO_VOICE = "af_heart"
 DEFAULT_SAMPLE_RATE = 24000
 DEFAULT_VIENEU_MODE = "v3nano"
@@ -425,6 +426,26 @@ def normalize_whisper_language(language: Optional[str]) -> Optional[str]:
     return cleaned
 
 
+def resolve_whisper_allowed_languages() -> Optional[Tuple[str, ...]]:
+    """Return allowed languages for Whisper auto-detection (default ('vi', 'en')).
+
+    Set TEMPLLM_WHISPER_ALLOWED_LANGUAGES=all (or '*') to allow unconstrained 99-language detection.
+    """
+    raw = os.environ.get("TEMPLLM_WHISPER_ALLOWED_LANGUAGES", "").strip().lower()
+    if not raw:
+        return DEFAULT_WHISPER_ALLOWED_LANGUAGES
+    if raw in ("all", "*"):
+        return None
+    langs = tuple(dict.fromkeys(part.strip() for part in raw.split(",") if part.strip()))
+    return langs or DEFAULT_WHISPER_ALLOWED_LANGUAGES
+
+
+def _is_unpronounceable_tts_error(exc: Exception) -> bool:
+    """Return True if a TTS engine rejected punctuation/symbol-only text that yields no phonemes."""
+    msg = str(exc).lower()
+    return "nothing to synthesize" in msg or "produced no phonemes" in msg or "no phonemes" in msg
+
+
 def normalize_transcription_format(response_format: Optional[str]) -> str:
     """Validate and normalize transcription response_format ('json' or 'text')."""
     fmt = (response_format or "json").strip().lower()
@@ -628,6 +649,9 @@ class VoiceEngineManager:
         self._whisper_lock = threading.Lock()
         self._kokoro_lock = threading.Lock()
         self._vieneu_lock = threading.Lock()
+        self._whisper_infer_lock = threading.Lock()
+        self._kokoro_infer_lock = threading.Lock()
+        self._vieneu_infer_lock = threading.Lock()
         self._whisper_models: Dict[str, Any] = {}
         self._whisper_devices: Dict[str, str] = {}
         self._kokoro_engine: Any = None
@@ -778,31 +802,95 @@ class VoiceEngineManager:
             self._whisper_devices[resolved] = actual_device
             return loaded
 
+    def _detect_constrained_language(
+        self,
+        whisper_model: Any,
+        audio_input: Any,
+        allowed_languages: Tuple[str, ...],
+    ) -> Optional[str]:
+        detect_fn = getattr(whisper_model, "detect_language", None)
+        if not callable(detect_fn):
+            return None
+        try:
+            detect_kwargs: Dict[str, Any] = {}
+            if _accepts_kwarg(detect_fn, "vad_filter"):
+                detect_kwargs["vad_filter"] = True
+            detected_lang, _prob, all_probs = detect_fn(audio_input, **detect_kwargs)
+        except Exception as exc:
+            LOGGER.warning("Whisper language detection failed (%s); defaulting to '%s'.", exc, allowed_languages[0])
+            return allowed_languages[0]
+
+        allowed_set = set(allowed_languages)
+        if detected_lang in allowed_set:
+            return str(detected_lang)
+
+        best_lang: Optional[str] = None
+        best_prob = -1.0
+        for item in all_probs or ():
+            if not isinstance(item, (tuple, list)) or len(item) < 2:
+                continue
+            lang_code, prob = str(item[0]).lower(), float(item[1])
+            if lang_code in allowed_set and prob > best_prob:
+                best_lang = lang_code
+                best_prob = prob
+        chosen = best_lang or allowed_languages[0]
+        LOGGER.info(
+            "Whisper auto-detected '%s' (outside %s); constrained to '%s' (p=%.3f).",
+            detected_lang,
+            allowed_languages,
+            chosen,
+            max(best_prob, 0.0),
+        )
+        return chosen
+
     def _run_whisper_transcribe(
         self,
         whisper_model: Any,
         audio_input: Any,
         language: Optional[str],
     ) -> str:
-        transcribe_fn = whisper_model.transcribe
-        kwargs: Dict[str, Any] = {
-            "beam_size": 1,
-            "vad_filter": True,
-            "language": language,
-        }
-        optional_fast_kwargs: Dict[str, Any] = {
-            "best_of": 1,
-            "temperature": 0.0,
-            "condition_on_previous_text": False,
-            "without_timestamps": True,
-        }
-        for key, value in optional_fast_kwargs.items():
-            if _accepts_kwarg(transcribe_fn, key):
-                kwargs[key] = value
+        with self._whisper_infer_lock:
+            resolved_language = language
+            if resolved_language is None:
+                allowed = resolve_whisper_allowed_languages()
+                if allowed:
+                    resolved_language = self._detect_constrained_language(
+                        whisper_model, audio_input, allowed
+                    )
 
-        segments, _info = transcribe_fn(audio_input, **kwargs)
-        parts = [seg.text.strip() for seg in segments if getattr(seg, "text", "").strip()]
-        return " ".join(parts).strip()
+            transcribe_fn = whisper_model.transcribe
+            kwargs: Dict[str, Any] = {
+                "beam_size": 2,
+                "vad_filter": True,
+                "language": resolved_language,
+            }
+            optional_fast_kwargs: Dict[str, Any] = {
+                "best_of": 1,
+                "temperature": 0.0,
+                "condition_on_previous_text": False,
+                "without_timestamps": True,
+            }
+            for key, value in optional_fast_kwargs.items():
+                if _accepts_kwarg(transcribe_fn, key):
+                    kwargs[key] = value
+
+            segments, _info = transcribe_fn(audio_input, **kwargs)
+            parts: list[str] = []
+            for seg in segments:
+                text = getattr(seg, "text", "").strip()
+                if not text:
+                    continue
+                no_speech = getattr(seg, "no_speech_prob", None)
+                avg_logprob = getattr(seg, "avg_logprob", None)
+                if (
+                    isinstance(no_speech, (int, float))
+                    and isinstance(avg_logprob, (int, float))
+                    and no_speech >= 0.7
+                    and avg_logprob < -1.0
+                ):
+                    continue
+                parts.append(text)
+            return " ".join(parts).strip()
 
     def transcribe_audio(
         self,
@@ -922,12 +1010,21 @@ class VoiceEngineManager:
         if not selected_voice or selected_voice.lower() == "auto":
             selected_voice = DEFAULT_KOKORO_VOICE
         lang = infer_kokoro_lang(selected_voice)
+        clamped_speed = max(0.5, min(2.0, float(speed)))
 
-        kwargs: Dict[str, Any] = {"voice": selected_voice, "speed": float(speed)}
+        kwargs: Dict[str, Any] = {"voice": selected_voice, "speed": clamped_speed}
         if _accepts_kwarg(engine.create, "lang"):
             kwargs["lang"] = lang
 
-        result = engine.create(text, **kwargs)
+        # Serialize inference because espeak-ng phonemization uses non-thread-safe global C state.
+        with self._kokoro_infer_lock:
+            try:
+                result = engine.create(text, **kwargs)
+            except ValueError as exc:
+                if _is_unpronounceable_tts_error(exc):
+                    LOGGER.info("Skipping unpronounceable Kokoro chunk %r (%s).", text, exc)
+                    return encode_pcm16_wav([], sample_rate=DEFAULT_SAMPLE_RATE)
+                raise
         samples, sample_rate = extract_audio_and_sample_rate(
             result, default_sample_rate=DEFAULT_SAMPLE_RATE
         )
@@ -1025,10 +1122,17 @@ class VoiceEngineManager:
         if _accepts_kwarg(infer_fn, "apply_watermark"):
             kwargs["apply_watermark"] = False
 
-        if _accepts_kwarg(infer_fn, "text"):
-            result = infer_fn(text=text, **kwargs)
-        else:
-            result = infer_fn(text, **kwargs)
+        with self._vieneu_infer_lock:
+            try:
+                if _accepts_kwarg(infer_fn, "text"):
+                    result = infer_fn(text=text, **kwargs)
+                else:
+                    result = infer_fn(text, **kwargs)
+            except ValueError as exc:
+                if _is_unpronounceable_tts_error(exc):
+                    LOGGER.info("Skipping unpronounceable VieNeu chunk %r (%s).", text, exc)
+                    return encode_pcm16_wav([], sample_rate=DEFAULT_SAMPLE_RATE)
+                raise
 
         default_sr = int(getattr(engine, "sample_rate", DEFAULT_SAMPLE_RATE) or DEFAULT_SAMPLE_RATE)
         samples, sample_rate = extract_audio_and_sample_rate(
@@ -1104,6 +1208,11 @@ def create_app(
     @fastapi_app.exception_handler(BadRequestError)
     async def _handle_bad_request(_request: Request, exc: BadRequestError) -> Any:
         return _error_json_response(400, str(exc), "invalid_request_error")
+
+    @fastapi_app.exception_handler(Exception)
+    async def _handle_unexpected_error(_request: Request, exc: Exception) -> Any:
+        LOGGER.exception("Unhandled error in voice sidecar: %s", exc)
+        return _error_json_response(500, f"{type(exc).__name__}: {exc}", "internal_error")
 
     @fastapi_app.get("/health")
     async def health() -> Dict[str, Any]:
