@@ -5,7 +5,7 @@
 !include "LogicLib.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.11.1"
+  !define APP_VERSION "0.12.1"
 !endif
 
 !ifndef EXE_PATH
@@ -62,6 +62,11 @@ Section "${APP_NAME} (required)" SecMain
   SectionIn RO
   SetShellVarContext current
   SetOutPath "$INSTDIR"
+
+  ; A running copy keeps its file locked. The new build knows how to close any version of it.
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\TempLLM.exe" "${EXE_PATH}"
+  ExecWait '"$PLUGINSDIR\TempLLM.exe" --quit'
 
   File "/oname=TempLLM.exe" "${EXE_PATH}"
   File "${__FILEDIR__}\..\README.md"
@@ -121,6 +126,7 @@ LangString DESC_SecAutostart ${LANG_ENGLISH} "Automatically launch TempLLM when 
 Section "Uninstall"
   SetShellVarContext current
 
+  ExecWait '"$INSTDIR\TempLLM.exe" --quit'
   Delete "$INSTDIR\TempLLM.exe"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\LICENSE"

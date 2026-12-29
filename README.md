@@ -97,6 +97,12 @@ Use `windows-msvc-debug` for debug builds.
 # Launch the desktop tray app
 .\build\windows-mingw-release\TempLLM.exe
 
+# Close the running copy, whichever version it is
+.\build\windows-mingw-release\TempLLM.exe --quit
+
+# Run beside the installed app instead of replacing it
+$env:TEMPLLM_INSTANCE = "dev"; .\build\windows-mingw-release\TempLLM.exe
+
 # Headless verification
 .\build\windows-mingw-release\TempLLM.exe --version
 .\build\windows-mingw-release\TempLLM.exe --smoke-test

@@ -54,6 +54,7 @@ enum PlusMenuId : UINT {
   kPlusAttachWindow = 3002,
   kPlusCaptureScreen = 3003,
   kPlusCaptureRegion = 3004,
+  kPlusQuit = 3005,
 };
 
 struct TurnDonePayload {
@@ -1154,6 +1155,8 @@ void PopupWindow::show_plus_menu() {
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, kPlusCaptureScreen, L"Capture screen");
   AppendMenuW(menu, MF_STRING, kPlusCaptureRegion, L"Capture region");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kPlusQuit, L"Quit TempLLM\tCtrl+Q");
 
   POINT pt{plus_btn_rc_.left, plus_btn_rc_.top};
   ClientToScreen(hwnd_, &pt);
@@ -1176,6 +1179,10 @@ void PopupWindow::show_plus_menu() {
   case kPlusCaptureRegion:
     if (callbacks_.on_capture_region)
       callbacks_.on_capture_region();
+    break;
+  case kPlusQuit:
+    if (callbacks_.on_quit)
+      callbacks_.on_quit();
     break;
   default:
     break;
@@ -1275,6 +1282,10 @@ LRESULT CALLBACK PopupWindow::input_subclass_proc(HWND hwnd, UINT msg, WPARAM wp
     }
     if (wp == 'A' && ctrl && !alt) {
       SendMessageW(hwnd, EM_SETSEL, 0, -1);
+      return 0;
+    }
+    if (wp == 'Q' && ctrl && !alt && self && self->callbacks_.on_quit) {
+      self->callbacks_.on_quit();
       return 0;
     }
     if (wp == VK_OEM_COMMA && ctrl && !alt && self && self->callbacks_.on_open_settings) {
@@ -1452,6 +1463,11 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
   case WM_KEYDOWN:
     if (wp == VK_ESCAPE) {
       hide_and_cancel();
+      return 0;
+    }
+    if (wp == 'Q' && win32::is_key_down(VK_CONTROL) && !win32::is_key_down(VK_MENU) &&
+        callbacks_.on_quit) {
+      callbacks_.on_quit();
       return 0;
     }
     if (wp == VK_OEM_COMMA && win32::is_key_down(VK_CONTROL) && !win32::is_key_down(VK_MENU) &&

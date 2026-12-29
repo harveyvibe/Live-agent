@@ -1037,6 +1037,10 @@ void show_settings_dialog_modal(
       DispatchMessageW(&msg);
     }
   }
+  if (!st.finished) { // the app is quitting: pass WM_QUIT on to the main loop
+    DestroyWindow(hwnd);
+    PostQuitMessage(0);
+  }
 
   if (owner && IsWindow(owner)) {
     EnableWindow(owner, TRUE);

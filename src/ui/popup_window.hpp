@@ -30,6 +30,7 @@ public:
     std::function<void()> on_capture_region;
     std::function<void()> on_attach_window;
     std::function<void()> on_open_settings;
+    std::function<void()> on_quit;
   };
 
   PopupWindow(win32::SettingsStore& store, Callbacks callbacks);

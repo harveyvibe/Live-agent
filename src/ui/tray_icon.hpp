@@ -1,5 +1,6 @@
 #pragma once
 
+#include "win32/single_instance.hpp"
 #include "win32/win_utils.hpp"
 
 #include <shellapi.h>
@@ -15,7 +16,7 @@ enum TrayMenuCommand : UINT {
   kTrayCaptureRegion = 2003,
   kTraySettings = 2004,
   kTrayToggleAutostart = 2005,
-  kTrayQuit = 2006,
+  kTrayQuit = win32::kQuitCommand,
 };
 
 class TrayIcon {

@@ -240,6 +240,10 @@ select_screen_region_modal(HWND owner, const win32::MonitorSnapshot& snapshot,
     TranslateMessage(&msg);
     DispatchMessageW(&msg);
   }
+  if (!st.finished) { // the app is quitting: pass WM_QUIT on to the main loop
+    DestroyWindow(hwnd);
+    PostQuitMessage(0);
+  }
 
   DeleteObject(st.bmp);
   if (st.accepted) {
