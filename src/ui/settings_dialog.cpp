@@ -85,6 +85,8 @@ enum ControlId : int {
   // Voice & Skills
   kVcAutoSidecar = 601,
   kVcBargeIn = 602,
+  kVcLiveMode = 640,
+  kVcLiveModel = 641,
   kVcWebSearch = 603,
   kVcSttUrl = 604,
   kVcSttModel = 605,
@@ -167,6 +169,8 @@ struct SettingsState {
 
   HWND vc_auto_sidecar = nullptr;
   HWND vc_barge_in = nullptr;
+  HWND vc_live_mode = nullptr;
+  HWND vc_live_model = nullptr;
   HWND vc_web_search = nullptr;
   HWND vc_stt_url = nullptr;
   HWND vc_stt_model = nullptr;
@@ -440,6 +444,8 @@ void save_settings(HWND hwnd, SettingsState& st) {
 
   cfg.voice.auto_start_sidecar =
       (SendMessageW(st.vc_auto_sidecar, BM_GETCHECK, 0, 0) == BST_CHECKED);
+  cfg.voice.live_mode = (SendMessageW(st.vc_live_mode, BM_GETCHECK, 0, 0) == BST_CHECKED);
+  cfg.voice.live_model = get_text(st.vc_live_model);
   cfg.voice.voice_barge_in = (SendMessageW(st.vc_barge_in, BM_GETCHECK, 0, 0) == BST_CHECKED);
   cfg.voice.voice_web_search = (SendMessageW(st.vc_web_search, BM_GETCHECK, 0, 0) == BST_CHECKED);
   cfg.voice.stt_base_url = get_text(st.vc_stt_url);
@@ -730,11 +736,18 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     SendMessageW(st->vc_barge_in, BM_SETCHECK,
                  st->draft.voice.voice_barge_in ? BST_CHECKED : BST_UNCHECKED, 0);
 
-    st->vc_web_search =
-        add_ctrl(hwnd, 4, *st, L"BUTTON", L"Allow web search in Voice Chat (uses more tokens)",
-                 WS_TABSTOP | BS_AUTOCHECKBOX, 0, 28, 72, 420, 22, kVcWebSearch);
+    st->vc_web_search = add_ctrl(hwnd, 4, *st, L"BUTTON", L"Allow web search (not in Live)",
+                                 WS_TABSTOP | BS_AUTOCHECKBOX, 0, 28, 72, 230, 22, kVcWebSearch);
     SendMessageW(st->vc_web_search, BM_SETCHECK,
                  st->draft.voice.voice_web_search ? BST_CHECKED : BST_UNCHECKED, 0);
+
+    st->vc_live_mode = add_ctrl(hwnd, 4, *st, L"BUTTON", L"Live (VI), model:",
+                                WS_TABSTOP | BS_AUTOCHECKBOX, 0, 266, 72, 122, 22, kVcLiveMode);
+    SendMessageW(st->vc_live_mode, BM_SETCHECK,
+                 st->draft.voice.live_mode ? BST_CHECKED : BST_UNCHECKED, 0);
+    st->vc_live_model =
+        add_ctrl(hwnd, 4, *st, L"EDIT", win32::utf8_to_wide(st->draft.voice.live_model).c_str(),
+                 WS_TABSTOP | ES_AUTOHSCROLL, WS_EX_CLIENTEDGE, 392, 71, 118, 24, kVcLiveModel);
 
     add_ctrl(hwnd, 4, *st, L"STATIC", L"STT URL:", 0, 0, 28, 104, 62, 20);
     st->vc_stt_url =

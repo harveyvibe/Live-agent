@@ -17,6 +17,9 @@ struct GenerationRequest {
   std::string model;
   std::vector<ChatMessage> messages;
   bool thinking = false;
+  std::uint32_t context_tokens = 0;    // 0: provider default
+  std::uint32_t max_output_tokens = 0; // 0: unlimited
+  std::string keep_alive;              // how long Ollama keeps the model loaded; empty: default
 };
 
 struct OcrGenerationOptions {

@@ -146,6 +146,55 @@ TEST_CASE("SentenceChunker streams natural sentences without splitting decimals 
   CHECK(!chunker.flush().has_value());
 }
 
+TEST_CASE("Eager SentenceChunker speaks the first clause early, then whole sentences") {
+  voice::SentenceChunker chunker(true);
+  // Too short to be worth a separate clip.
+  CHECK(chunker.push("Ừ, ").empty());
+  const auto first = chunker.push("mình hiểu rồi, để mình xem nhé, ");
+  REQUIRE(first.size() == 1u);
+  CHECK(first[0] == "Ừ, mình hiểu rồi,");
+  CHECK(chunker.push("không sao đâu").empty());
+  const auto rest = chunker.push(". Tiếp nào");
+  REQUIRE(rest.size() == 1u);
+  CHECK(rest[0] == "để mình xem nhé, không sao đâu.");
+
+  chunker.reset();
+  CHECK(chunker.push("Câu trả lời mới, tiếp theo").size() == 1u);
+
+  // Without punctuation, break before a new phrase, and never inside a half-streamed word.
+  voice::SentenceChunker phrase(true);
+  CHECK(phrase.push("Bầu trời có màu xanh l").empty());
+  const auto opening = phrase.push("à do ánh sáng");
+  REQUIRE(opening.size() == 1u);
+  CHECK(opening[0] == "Bầu trời có màu xanh");
+  CHECK(phrase.push(" bị tán xạ khi đi qua khí quyển của chúng ta").empty());
+
+  voice::SentenceChunker capped(true);
+  const auto eight = capped.push("một hai ba bốn năm sáu bảy tám chín mười");
+  REQUIRE(eight.size() == 1u);
+  CHECK(eight[0] == "một hai ba bốn năm sáu bảy tám");
+}
+
+TEST_CASE("live_profile switches only the bundled local engines") {
+  const VoiceConfig live = voice::live_profile(VoiceConfig{});
+  CHECK(live.stt_model == "zipformer");
+  CHECK(live.vad_silence_ms == kLiveSilenceMs);
+  CHECK(kLivePauseMs < kLiveSilenceMs);
+  // Same voice for every chunk, even one without Vietnamese diacritics.
+  CHECK(voice::resolve_tts_target(live, "Paris.").model == "piper");
+  CHECK(voice::resolve_tts_target(live, "Xin chào").model == "piper");
+
+  VoiceConfig remote;
+  remote.stt_base_url = "https://api.openai.com/v1";
+  remote.stt_model = "whisper-1";
+  remote.tts_routing = TtsRouting::Kokoro;
+  remote.vad_silence_ms = 350;
+  const VoiceConfig kept = voice::live_profile(remote);
+  CHECK(kept.stt_model == "whisper-1");
+  CHECK(kept.tts_routing == TtsRouting::Kokoro);
+  CHECK(kept.vad_silence_ms == 350u);
+}
+
 TEST_CASE("encode_wav_pcm16 produces valid RIFF WAVE header and payload") {
   const std::vector<std::int16_t> pcm = {0, 1000, -1000, 32767};
   const auto wav = voice::encode_wav_pcm16(pcm, 16000, 1);

@@ -35,6 +35,17 @@ TEST_CASE("Ollama request builders produce expected JSON payloads") {
   CHECK(no_tools.at("stream").get<bool>() == true);
   CHECK(no_tools.at("think").get<bool>() == true);
   CHECK(no_tools.at("options").at("num_ctx").get<std::uint32_t>() == ollama::kChatContextTokens);
+  CHECK_FALSE(no_tools.contains("keep_alive"));
+  CHECK_FALSE(no_tools.at("options").contains("num_predict"));
+
+  auto limited = req;
+  limited.context_tokens = 4096;
+  limited.max_output_tokens = 220;
+  limited.keep_alive = "30m";
+  const auto live = ollama::build_chat_request(limited, {});
+  CHECK(live.at("options").at("num_ctx") == 4096u);
+  CHECK(live.at("options").at("num_predict") == 220u);
+  CHECK(live.at("keep_alive") == "30m");
   CHECK(!no_tools.contains("tools"));
 
   const nlohmann::json tool_def = {{"type", "function"}};

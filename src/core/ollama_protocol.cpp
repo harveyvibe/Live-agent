@@ -112,8 +112,13 @@ nlohmann::json build_chat_request(const GenerationRequest& request,
       {"messages", std::move(msgs)},
       {"stream", true},
       {"think", request.thinking},
-      {"options", {{"num_ctx", kChatContextTokens}}},
+      {"options",
+       {{"num_ctx", request.context_tokens ? request.context_tokens : kChatContextTokens}}},
   };
+  if (request.max_output_tokens)
+    body["options"]["num_predict"] = request.max_output_tokens;
+  if (!request.keep_alive.empty())
+    body["keep_alive"] = request.keep_alive;
   if (!tools.empty()) {
     body["tools"] = tools;
   }

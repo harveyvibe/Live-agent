@@ -18,6 +18,11 @@ struct VadOptions {
   std::uint32_t max_record_ms = 30000;
   double energy_threshold = 0.015;
   std::uint32_t pre_roll_ms = 300;
+  // When non-zero, on_pause fires once per pause of this length and on_resume if speech continues.
+  // Both run on the capture thread and must return quickly.
+  std::uint32_t pause_ms = 0;
+  std::function<void(const std::vector<std::int16_t>&)> on_pause;
+  std::function<void()> on_resume;
 };
 
 struct RecordedAudio {

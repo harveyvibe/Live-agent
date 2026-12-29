@@ -18,6 +18,11 @@ inline constexpr std::string_view kDefaultSttModel = "small";
 inline constexpr std::string_view kDefaultTtsModel = "auto";
 inline constexpr std::string_view kDefaultTtsVoiceVi = "auto";
 inline constexpr std::string_view kDefaultTtsVoiceEn = "af_heart";
+inline constexpr std::string_view kDefaultLiveModel = "gemma4:e2b-it-qat";
+// Live mode answers once this much silence follows speech, and starts working on the answer at the
+// shorter pause so most of it is ready by then.
+inline constexpr std::uint32_t kLiveSilenceMs = 480;
+inline constexpr std::uint32_t kLivePauseMs = 200;
 inline constexpr std::uint32_t kDefaultVadSilenceMs = 900;
 inline constexpr std::uint32_t kMinVadSilenceMs = 300;
 inline constexpr std::uint32_t kMaxVadSilenceMs = 3000;
@@ -33,6 +38,9 @@ enum class SpeechLanguage { Vietnamese, English };
 
 struct VoiceConfig {
   bool auto_start_sidecar = true;
+  // Low-latency Vietnamese conversation: fast local STT/TTS and an on-device Ollama model.
+  bool live_mode = true;
+  std::string live_model = std::string(kDefaultLiveModel); // empty: use the main chat backend
   std::string stt_base_url = std::string(kDefaultVoiceBaseUrl);
   std::string stt_model = std::string(kDefaultSttModel);
   std::string tts_base_url = std::string(kDefaultVoiceBaseUrl);
@@ -60,6 +68,9 @@ void from_json(const nlohmann::json& j, VoiceConfig& v);
 
 namespace voice {
 
+// Applies the live-mode engines and timing. Servers the user pointed elsewhere are left alone.
+[[nodiscard]] VoiceConfig live_profile(const VoiceConfig& config);
+
 struct TtsTarget {
   std::string model;
   std::string voice;
@@ -79,12 +90,17 @@ struct TtsTarget {
 // Incrementally splits streamed LLM text into speakable sentences for low-latency TTS.
 class SentenceChunker {
 public:
+  // With `eager_first`, the first chunk may end at a clause boundary instead of a full stop.
+  explicit SentenceChunker(bool eager_first = false)
+      : eager_first_(eager_first), waiting_for_first_(eager_first) {}
   [[nodiscard]] std::vector<std::string> push(std::string_view delta);
   [[nodiscard]] std::optional<std::string> flush();
   void reset();
 
 private:
   std::string buffer_;
+  bool eager_first_;
+  bool waiting_for_first_;
 };
 
 // Encodes mono/stereo 16-bit PCM samples as a standard RIFF WAVE file.

@@ -362,6 +362,7 @@ AudioRecorder::record_utterance(const VadOptions& opts, const core::Cancellation
   std::uint64_t samples_since_onset = 0;
   std::uint64_t last_speech_sample_pos = 0;
   bool done = false;
+  bool paused = false;
 
   while (!done && !cancel.is_cancelled()) {
     bool processed_any = false;
@@ -399,6 +400,11 @@ AudioRecorder::record_utterance(const VadOptions& opts, const core::Cancellation
           samples_since_onset += count;
           if (is_speech) {
             last_speech_sample_pos = samples_since_onset;
+            if (paused) {
+              paused = false;
+              if (opts.on_resume)
+                opts.on_resume();
+            }
           }
 
           const std::uint64_t speech_span_ms =
@@ -406,6 +412,12 @@ AudioRecorder::record_utterance(const VadOptions& opts, const core::Cancellation
           const std::uint64_t trailing_silence_ms =
               ((samples_since_onset - last_speech_sample_pos) * 1000ULL) / opts.sample_rate;
 
+          if (opts.pause_ms > 0 && !paused && speech_span_ms >= opts.min_speech_ms &&
+              trailing_silence_ms >= opts.pause_ms) {
+            paused = true;
+            if (opts.on_pause)
+              opts.on_pause(result.samples);
+          }
           if (speech_span_ms >= opts.min_speech_ms && trailing_silence_ms >= opts.silence_ms) {
             done = true;
           }

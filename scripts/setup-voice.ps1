@@ -191,6 +191,10 @@ if (-not (Test-Path $ModelsDir)) {
   New-Item -ItemType Directory -Path $ModelsDir -Force | Out-Null
 }
 
+Write-Host "==> Downloading live-mode models (Vietnamese STT + voice, ~120 MB)..." -ForegroundColor Cyan
+$FetchLive = "import sys, pathlib; sys.path.insert(0, sys.argv[1]); import fast_engines as f; [f.ensure_model(pathlib.Path(sys.argv[2]), name) for name in f.ARCHIVES]"
+Invoke-Checked -Executable $VenvPython -Arguments @("-c", $FetchLive, $VoiceDir, $ModelsDir)
+
 if ($DownloadModels) {
   Write-Host "==> Pre-downloading Kokoro ONNX v1.0 model files into $ModelsDir..." -ForegroundColor Cyan
   foreach ($item in $KokoroFiles) {

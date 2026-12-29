@@ -5,9 +5,11 @@
 #include "win32/ollama_provider.hpp"
 #include "win32/openai_provider.hpp"
 #include "win32/screen_capture.hpp"
+#include "win32/screen_share.hpp"
 #include "win32/selection_capture.hpp"
 #include "win32/selection_replacement.hpp"
 #include "win32/settings_store.hpp"
+#include "win32/voice_turn.hpp"
 #include "win32/win_utils.hpp"
 #include "win32/windows_ocr.hpp"
 #include "win32/winhttp_client.hpp"
@@ -75,6 +77,18 @@ private:
         continue;
       }
       req.assign(buf, static_cast<std::size_t>(n));
+      // Closing with unread data resets the connection, so drain the whole body first.
+      const std::size_t head_end = req.find("\r\n\r\n");
+      const std::size_t length_at = req.find("Content-Length: ");
+      if (head_end != std::string::npos && length_at < head_end) {
+        const std::size_t total = head_end + 4 + std::stoul(req.substr(length_at + 16));
+        while (req.size() < total) {
+          const int more = recv(client, buf, sizeof(buf) - 1, 0);
+          if (more <= 0)
+            break;
+          req.append(buf, static_cast<std::size_t>(more));
+        }
+      }
 
       const std::size_t first_nl = req.find("\r\n");
       const std::string request_line =
@@ -92,6 +106,11 @@ private:
                "{\"message\":{\"content\":\"WinHTTP!\"},\"done\":false}\n"
                "{\"message\":{\"content\":\"\"},\"done\":true,\"eval_count\":2,\"eval_duration\":"
                "500000000}\n";
+      } else if (request_line.find("POST /v1/audio/transcriptions ") == 0) {
+        body = R"({"text":"xin chao"})";
+      } else if (request_line.find("POST /v1/audio/speech ") == 0) {
+        content_type = "audio/wav";
+        body = "RIFFdemo";
       } else if (request_line.find("GET /v1/models ") == 0) {
         if (req.find("Authorization: Bearer test-token") == std::string::npos) {
           const std::string unauth =
@@ -316,6 +335,19 @@ TEST_CASE("win32 WinHttpClient and OllamaProvider loopback integration") {
   CHECK(streamed == "Hello WinHTTP!");
   CHECK(reply.value().content == "Hello WinHTTP!");
 
+  // Chunks are delivered as they arrive, not once the response (2 s here) is complete.
+  snippet::core::HttpRequest drip_req;
+  drip_req.url = server.base_url() + "/api/slow";
+  const ULONGLONG drip_start = GetTickCount64();
+  ULONGLONG first_chunk_ms = 0;
+  auto drip_res = http.send_stream(drip_req, cancel, [&](std::string_view) {
+    first_chunk_ms = GetTickCount64() - drip_start;
+    return false;
+  });
+  CHECK(drip_res.is_ok());
+  CHECK(first_chunk_ms > 0);
+  CHECK(first_chunk_ms < 1000);
+
   // Cancellation aborts an in-flight slow HTTP stream promptly.
   snippet::core::CancellationToken slow_cancel;
   std::thread canceller([slow_cancel]() {
@@ -386,4 +418,71 @@ TEST_CASE("win32 OpenAiProvider loopback SSE, JSON fallback, and Bearer auth int
   REQUIRE(json_reply.is_ok());
   CHECK(non_streamed == "Non-stream OK");
   CHECK(json_reply.value().content == "Non-stream OK");
+}
+
+TEST_CASE("voice turn stays silent until the gate opens and drops cancelled replies") {
+  using namespace snippet;
+  LoopbackHttpServer server;
+  std::atomic<int> clips{0};
+  std::atomic<bool> generated{false};
+
+  win32::VoiceTurnOptions turn;
+  turn.voice.stt_base_url = server.base_url() + "/v1";
+  turn.voice.tts_base_url = server.base_url() + "/v1";
+  turn.build_messages = [](const std::string& text) {
+    core::ChatMessage message;
+    message.content = text;
+    return std::optional(std::vector<core::ChatMessage>{message});
+  };
+  turn.chat = [&](std::vector<core::ChatMessage> messages, const core::CancellationToken&,
+                  const core::GenerationCallback& on_event) {
+    core::ChatMessage reply;
+    reply.content = "You said " + messages.back().content + ". Bye.";
+    on_event({core::GenerationEventKind::Delta, reply.content});
+    generated = true;
+    return core::Result<core::ChatMessage, core::ProviderError>::ok(reply);
+  };
+  turn.play = [&](const std::vector<std::uint8_t>& wav, const core::CancellationToken&) {
+    CHECK(wav.size() == 8u);
+    ++clips;
+  };
+  const std::vector<std::int16_t> samples(160, 1000);
+
+  SUBCASE("answer is prepared early but only played once the gate opens") {
+    win32::PlaybackGate gate;
+    win32::VoiceTurnResult result;
+    std::thread worker([&] { result = win32::run_voice_turn(turn, samples, 16000, gate, {}); });
+    for (int i = 0; i < 200 && !generated; ++i)
+      Sleep(10);
+    Sleep(100);
+    CHECK(generated);
+    CHECK(clips == 0);
+    gate.open();
+    worker.join();
+    CHECK(clips == 2);
+    CHECK(result.user_text == "xin chao");
+    CHECK(result.reply == "You said xin chao. Bye.");
+    CHECK(result.error.empty());
+  }
+
+  SUBCASE("cancelling a prepared answer never plays it") {
+    win32::PlaybackGate gate;
+    const core::CancellationToken cancel;
+    std::thread worker([&] { (void)win32::run_voice_turn(turn, samples, 16000, gate, cancel); });
+    for (int i = 0; i < 200 && !generated; ++i)
+      Sleep(10);
+    cancel.cancel();
+    worker.join();
+    CHECK(clips == 0);
+  }
+}
+
+TEST_CASE("screen share keeps no frame once stopped") {
+  snippet::win32::ScreenShare share;
+  CHECK_FALSE(share.active());
+  share.start(50, 64);
+  CHECK(share.active());
+  share.stop();
+  CHECK_FALSE(share.active());
+  CHECK(share.latest().empty());
 }

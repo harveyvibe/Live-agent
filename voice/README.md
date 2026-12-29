@@ -30,6 +30,17 @@ An open-source, **CPU ONNX (torch-free)** Python voice sidecar for **TempLLM** i
                                                                +--------------------+
 ```
 
+### Live mode engines (Vietnamese)
+
+Live mode uses two smaller engines through [`sherpa-onnx`](https://github.com/k2-fsa/sherpa-onnx), both on the CPU so the GPU stays free for the LLM:
+
+| Request | Engine | Licence |
+| --- | --- | --- |
+| `model=zipformer` (STT) | `sherpa-onnx-zipformer-vi-int8-2025-04-20` | Apache-2.0 |
+| `model=piper` (TTS) | Piper `vi_VN-vais1000-medium` | MIT; voice trained on [VAIS-1000](https://ieee-dataport.org/documents/vais-1000-vietnamese-speech-synthesis-corpus), CC BY 4.0 |
+
+The STT model understands Vietnamese only and returns lower-case text without punctuation. For English conversations, turn Live off in **Settings > Voice** to go back to Whisper and Kokoro. Archives are checked against a pinned SHA-256 before they are unpacked.
+
 ### Key Design Choices
 - **Torch-free CPU ONNX stack**: Avoids 2.5 GB+ PyTorch/CUDA wheels, starts fast, and leaves GPU VRAM free for your main LLM or desktop workloads.
 - **Lazy loading with per-engine locks**: Models load only on first use and never double-load under concurrent requests.
@@ -115,9 +126,9 @@ python -m unittest voice\test_server.py -v
 
 | Method & Path | Request | Response |
 | --- | --- | --- |
-| `GET /health` | — | `{"status":"ok","engines":{"whisper":bool,"kokoro":bool,"vieneu":bool},"models_dir":str}` |
-| `POST /v1/audio/transcriptions` | `multipart/form-data`: `file`, `model` (default `"small"`), `language` (optional, empty/`"auto"` = auto-detect), `response_format` (`"json"` or `"text"`) | `{"text": "..."}` or `text/plain` |
-| `POST /v1/audio/speech` | JSON: `{"model":"auto"\|"vieneu"\|"kokoro","input":str,"voice":str,"response_format":"wav","speed":1.0}` | `audio/wav` (PCM16, header `X-Voice-Engine`) |
+| `GET /health` | — | `{"status":"ok","engines":{"whisper":bool,"kokoro":bool,"vieneu":bool,"zipformer":bool,"piper":bool},"models_dir":str}` |
+| `POST /v1/audio/transcriptions` | `multipart/form-data`: `file`, `model` (default `"small"`, or `"zipformer"`), `language` (optional, empty/`"auto"` = auto-detect), `response_format` (`"json"` or `"text"`) | `{"text": "..."}` or `text/plain` |
+| `POST /v1/audio/speech` | JSON: `{"model":"auto"\|"piper"\|"vieneu"\|"kokoro","input":str,"voice":str,"response_format":"wav","speed":1.0}` | `audio/wav` (PCM16, header `X-Voice-Engine`) |
 
 ### CLI Arguments & Environment Variables
 
@@ -126,7 +137,7 @@ python -m unittest voice\test_server.py -v
 | `--host` | `127.0.0.1` | Bind host address |
 | `--port` | `8765` | Listen TCP port |
 | `--models-dir` / `TEMPLLM_VOICE_MODELS_DIR` | `voice/models` | Cache directory for Whisper & Kokoro model files |
-| `--preload-stt` | *(none)* | Warm up a Whisper model in a background thread at startup without blocking `/health` |
+| `--preload-stt` | *(none)* | Warm up a Whisper model (or `zipformer`, which also warms up `piper`) in a background thread at startup without blocking `/health` |
 | `TEMPLLM_WHISPER_DEVICE` | `auto` | Whisper device (`auto`, `cuda`, `cpu`); `auto` uses CUDA `int8_float16` when available and falls back to CPU `int8` even on decode errors |
 | `TEMPLLM_WHISPER_COMPUTE_TYPE` | `int8_float16` (CUDA) / `int8` (CPU) | CTranslate2 compute precision |
 | `TEMPLLM_WHISPER_MODEL` | `small` | Default Whisper model when `model` is empty, `"auto"`, or `"whisper-1"` |

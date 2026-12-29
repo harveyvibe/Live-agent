@@ -55,6 +55,9 @@ except ImportError:  # pragma: no cover - optional in pure-stdlib test environme
     Field = None  # type: ignore[assignment]
     _FASTAPI_AVAILABLE = False
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fast_engines  # noqa: E402
+
 LOGGER = logging.getLogger("templlm.voice")
 
 DEFAULT_HOST = "127.0.0.1"
@@ -373,6 +376,8 @@ def check_available_engines() -> Dict[str, bool]:
         "whisper": importlib.util.find_spec("faster_whisper") is not None,
         "kokoro": importlib.util.find_spec("kokoro_onnx") is not None,
         "vieneu": importlib.util.find_spec("vieneu") is not None,
+        "zipformer": fast_engines.is_installed(),
+        "piper": fast_engines.is_installed(),
     }
 
 
@@ -385,8 +390,11 @@ def contains_vietnamese(text: str) -> bool:
 
 
 def resolve_tts_engine(model: str, text: str) -> str:
-    """Resolve the TTS engine ('vieneu' or 'kokoro') for a requested model and input text."""
+    """Resolve the TTS engine ('piper', 'vieneu' or 'kokoro') for a model and input text."""
     normalized_model = (model or "auto").strip().lower()
+    if normalized_model == "piper":
+        # Explicit only: one voice for the whole reply, including chunks without diacritics.
+        return "piper"
     if normalized_model in ("", "auto", "tts-1", "tts-1-hd"):
         return "vieneu" if contains_vietnamese(text) else "kokoro"
     if (
@@ -402,8 +410,19 @@ def resolve_tts_engine(model: str, text: str) -> str:
     ):
         return "kokoro"
     raise BadRequestError(
-        f"Unsupported TTS model '{model}'. Expected 'auto', 'vieneu', or 'kokoro'."
+        f"Unsupported TTS model '{model}'. Expected 'auto', 'piper', 'vieneu', or 'kokoro'."
     )
+
+
+def is_fast_stt_model(model: Optional[str]) -> bool:
+    return (model or "").strip().lower() == "zipformer"
+
+
+def _require_fast_engine() -> None:
+    if not fast_engines.is_installed():
+        raise EngineUnavailableError(
+            "Live voice engine 'sherpa-onnx' is not installed. Run scripts/setup-voice.ps1."
+        )
 
 
 def resolve_whisper_model(model: Optional[str]) -> str:
@@ -633,6 +652,7 @@ class VoiceEngineManager:
         self._kokoro_engine: Any = None
         self._vieneu_engine: Any = None
         self._engines_cache: Optional[Dict[str, bool]] = None
+        self.fast = fast_engines.FastVietnamese(self.models_dir)
 
     def health(self) -> HealthResponsePayload:
         if self._engines_cache is None:
@@ -813,6 +833,16 @@ class VoiceEngineManager:
     ) -> str:
         if not audio_bytes:
             raise BadRequestError("Uploaded audio file is empty.")
+
+        if is_fast_stt_model(model):
+            samples = _decode_pcm16_wav_to_16k_float32(audio_bytes)
+            if samples is not None:
+                if samples.size == 0:
+                    return ""
+                _require_fast_engine()
+                return self.fast.transcribe(samples)
+            # Not a PCM16 WAV: let Whisper's decoder handle the container format.
+            model = DEFAULT_WHISPER_MODEL
 
         resolved_model = resolve_whisper_model(model)
         whisper_model = self.get_whisper_model(resolved_model)
@@ -1039,7 +1069,11 @@ class VoiceEngineManager:
     def synthesize_speech(self, payload: SpeechRequestPayload) -> Tuple[bytes, str]:
         payload.validate()
         engine_name = resolve_tts_engine(payload.model, payload.input)
-        if engine_name == "vieneu":
+        if engine_name == "piper":
+            _require_fast_engine()
+            samples, sample_rate = self.fast.synthesize(payload.input, float(payload.speed))
+            wav_bytes = encode_pcm16_wav(samples, sample_rate=sample_rate)
+        elif engine_name == "vieneu":
             wav_bytes = self.synthesize_vieneu(
                 text=payload.input,
                 voice=payload.voice,
@@ -1203,7 +1237,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
         def _warmup() -> None:
             try:
-                manager.get_whisper_model(preload_model)
+                if is_fast_stt_model(preload_model):
+                    _require_fast_engine()
+                    manager.fast.warm_up()
+                else:
+                    manager.get_whisper_model(preload_model)
                 LOGGER.info("Background STT warmup finished for '%s'.", preload_model)
             except Exception as exc:
                 LOGGER.warning("Background STT warmup failed for '%s': %s", preload_model, exc)
