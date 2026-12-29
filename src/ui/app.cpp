@@ -226,15 +226,14 @@ void SnippetApp::open_settings() {
   const HWND owner = IsWindowVisible(popup_->hwnd()) ? popup_->hwnd() : nullptr;
   const auto theme =
       resolve_theme(settings_.config.appearance, win32::window_scale_factor(popup_->hwnd()));
-  show_settings_dialog_modal(owner, *store_, theme,
-                             [this](const core::SettingsSnapshot& updated) {
-                               settings_ = updated;
-                               popup_->apply_settings(updated);
-                               if (voice_bar_) {
-                                 voice_bar_->apply_settings(updated);
-                               }
-                               reload_hotkeys();
-                             });
+  show_settings_dialog_modal(owner, *store_, theme, [this](const core::SettingsSnapshot& updated) {
+    settings_ = updated;
+    popup_->apply_settings(updated);
+    if (voice_bar_) {
+      voice_bar_->apply_settings(updated);
+    }
+    reload_hotkeys();
+  });
 }
 
 void SnippetApp::reload_hotkeys() {
