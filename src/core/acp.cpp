@@ -11,6 +11,16 @@ std::string string_at(const nlohmann::json& j, const char* key) {
   return {};
 }
 
+std::string image_markdown(const nlohmann::json& part) {
+  if (string_at(part, "type") != "image")
+    return {};
+  const auto mime = string_at(part, "mimeType");
+  const auto data = string_at(part, "data");
+  if (!mime.starts_with("image/") || data.empty())
+    return {};
+  return "\n![Image](data:" + mime + ";base64," + data + ")\n";
+}
+
 std::string dump_line(const nlohmann::json& j) {
   return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) + "\n";
 }
@@ -22,9 +32,11 @@ std::string agent_definition(bool web_search) {
   out.append(kAgentName);
   out.append("\ndescription: TempLLM chat assistant.\ntools: [");
   if (web_search)
-    out.append("search_web");
-  out.append("]\n---\n"
+    out.append("search_web, ");
+  out.append("generate_image]\n---\n"
              "You are TempLLM, a concise chat assistant in a small popup window.\n"
+             "When the user requests an image, use generate_image and include the returned "
+             "image in your answer using Markdown ![description](path).\n"
              "You cannot read or write files, run commands, or open web pages.\n");
   out.append(web_search ? "You may search the web when the question needs current facts.\n"
                         : "You cannot search the web.\n");
@@ -207,10 +219,23 @@ Message parse_line(std::string_view line) {
   const std::string kind = string_at(update, "sessionUpdate");
   if (kind == "agent_message_chunk" && update.contains("content")) {
     out.kind = MessageKind::Text;
-    out.text = string_at(update.at("content"), "text");
+    const auto& content = update.at("content");
+    out.text = string_at(content, "type") == "image" ? image_markdown(content)
+                                                     : string_at(content, "text");
+  } else if (kind == "tool_call_update" && update.contains("content") &&
+             update.at("content").is_array()) {
+    for (const auto& item : update.at("content")) {
+      if (!item.is_object() || !item.contains("content"))
+        continue;
+      out.text += image_markdown(item.at("content"));
+    }
+    if (!out.text.empty())
+      out.kind = MessageKind::Text;
   } else if (kind == "tool_call") {
     out.kind = MessageKind::ToolCall;
     out.text = string_at(update, "name");
+    if (out.text.empty())
+      out.text = string_at(update, "title");
   }
   return out;
 }

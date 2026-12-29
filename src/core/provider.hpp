@@ -29,7 +29,7 @@ struct OcrGenerationOptions {
   std::uint32_t num_ctx = 16384;
 };
 
-enum class GenerationEventKind { Delta, Reset };
+enum class GenerationEventKind { Delta, Reset, GeneratingImage };
 
 struct GenerationEvent {
   GenerationEventKind kind = GenerationEventKind::Delta;

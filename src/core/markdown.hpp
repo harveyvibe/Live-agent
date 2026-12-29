@@ -16,6 +16,7 @@ enum class InlineStyle {
   Code,
   BoldCode,
   Link,
+  Image,
   Citation,
   InlineMath,
 };
@@ -35,7 +36,11 @@ enum class BlockKind {
   OrderedListItem,
   BlockQuote,
   HorizontalRule,
+  Table,
 };
+
+enum class TableAlign { Left, Center, Right };
+using TableRow = std::vector<std::vector<InlineSpan>>;
 
 struct MarkdownBlock {
   BlockKind kind = BlockKind::Paragraph;
@@ -45,6 +50,8 @@ struct MarkdownBlock {
   std::string raw_math;    // when kind == MathBlock
   std::string list_marker; // e.g. "1." when kind == OrderedListItem
   std::vector<InlineSpan> spans;
+  std::vector<TableAlign> alignment;
+  std::vector<TableRow> rows; // First row is the header.
 };
 
 struct MarkdownDocument {

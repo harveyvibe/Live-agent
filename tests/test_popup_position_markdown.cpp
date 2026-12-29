@@ -12,6 +12,46 @@
 
 using namespace templlm::core;
 
+TEST_CASE("Markdown preserves inline images, adjacent text, links and code") {
+  const auto doc =
+      parse_markdown("See ![photo](https://example.org/a(2).png) [link](https://example.org)\n"
+                     "![alt](<file:///C:/art folder/test.png>)\n`![code](file.png)`");
+  REQUIRE(doc.blocks.size() == 3);
+  CHECK(doc.blocks[0].spans.at(1).style == InlineStyle::Image);
+  CHECK(doc.blocks[0].spans.at(1).text == "photo");
+  CHECK(doc.blocks[0].spans.at(1).url == "https://example.org/a(2).png");
+  CHECK(doc.blocks[0].spans.at(3).style == InlineStyle::Link);
+  CHECK(doc.blocks[1].spans.at(0).url == "file:///C:/art folder/test.png");
+  CHECK(doc.blocks[2].spans.at(0).style == InlineStyle::Code);
+}
+
+TEST_CASE("Markdown tables keep inline styles, alignment and following text") {
+  const auto doc = parse_markdown("Name | Example | Value\r\n:---|:---:|---:\r\n"
+                                  "| **A** | x\\|y | [one](https://example.com) |\n"
+                                  "| B | | `2` |\nAfter");
+  REQUIRE(doc.blocks.size() == 2);
+  const auto& table = doc.blocks.front();
+  REQUIRE(table.kind == BlockKind::Table);
+  REQUIRE(table.rows.size() == 3);
+  REQUIRE(table.alignment.size() == 3);
+  CHECK(table.alignment[0] == TableAlign::Left);
+  CHECK(table.alignment[1] == TableAlign::Center);
+  CHECK(table.alignment[2] == TableAlign::Right);
+  CHECK(table.rows.at(1).at(0).at(0).style == InlineStyle::Bold);
+  CHECK(table.rows.at(1).at(1).at(0).text == "x|y");
+  CHECK(table.rows.at(1).at(2).at(0).style == InlineStyle::Link);
+  CHECK(table.rows.at(2).at(1).empty());
+  CHECK(table.rows.at(2).at(2).at(0).style == InlineStyle::Code);
+  CHECK(doc.blocks.back().spans.at(0).text == "After");
+}
+
+TEST_CASE("Markdown tables require a matching divider and respect code fences") {
+  CHECK(parse_markdown("a | b\n--- | text").blocks.at(0).kind == BlockKind::Paragraph);
+  CHECK(parse_markdown("a | b\n|---|").blocks.at(0).kind == BlockKind::Paragraph);
+  CHECK(parse_markdown("```\na | b\n---|---\n```").blocks.at(0).kind == BlockKind::CodeBlock);
+  CHECK(parse_markdown("a | b\n---|---\n|partial").blocks.at(0).rows.size() == 2);
+}
+
 namespace {
 
 struct TempFileGuard {

@@ -131,6 +131,18 @@ TEST_CASE("openai::SseChatAccumulator streams content, reasoning, and fragmented
   CHECK(tcs.value()[0].function.arguments.at("query").get<std::string>() == "cpp20");
 }
 
+TEST_CASE("OpenAI-compatible image-only replies and streamed images") {
+  const auto result = openai::parse_non_stream_response(
+      R"({"choices":[{"message":{"content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}}]}}]})");
+  REQUIRE(result.is_ok());
+  CHECK(result.value().content == "\n![Image](data:image/png;base64,AAAA)\n");
+  openai::SseChatAccumulator acc;
+  const auto chunk = acc.push_line(
+      R"(data: {"choices":[{"delta":{"images":[{"image_url":{"url":"https://example.org/image.png"}}]}}]})");
+  REQUIRE(chunk.is_ok());
+  CHECK(chunk.value().content_delta == "\n![Image](https://example.org/image.png)\n");
+}
+
 TEST_CASE("openai::parse_non_stream_response handles text, reasoning, tools, and errors") {
   const auto ok = openai::parse_non_stream_response(R"({
     "choices": [{

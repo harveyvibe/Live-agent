@@ -54,6 +54,7 @@ public:
 
   // Ends the active incognito ACP session so the next turn starts a fresh conversation.
   void reset_session();
+  [[nodiscard]] std::vector<std::filesystem::path> image_roots();
 
   [[nodiscard]] core::Result<std::vector<core::ModelInfo>, core::ProviderError>
   list_models() override;

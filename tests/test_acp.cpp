@@ -7,9 +7,24 @@
 
 using namespace templlm::core;
 
+TEST_CASE("ACP handles image tool announcements, direct images and tool results") {
+  const auto tool = acp::parse_line(
+      R"({"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","title":"generate_image"}}})");
+  CHECK(tool.kind == acp::MessageKind::ToolCall);
+  CHECK(tool.text == "generate_image");
+  const auto direct = acp::parse_line(
+      R"({"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"image","mimeType":"image/png","data":"AAAA"}}}})");
+  CHECK(direct.kind == acp::MessageKind::Text);
+  CHECK(direct.text == "\n![Image](data:image/png;base64,AAAA)\n");
+  const auto result = acp::parse_line(
+      R"({"method":"session/update","params":{"update":{"sessionUpdate":"tool_call_update","content":[{"type":"content","content":{"type":"image","mimeType":"image/png","data":"AAAA"}}]}}})");
+  CHECK(result.text == direct.text);
+}
+
 TEST_CASE("acp agent definition grants no file or shell tools") {
-  CHECK(acp::agent_definition(false).find("tools: []") != std::string::npos);
-  CHECK(acp::agent_definition(true).find("tools: [search_web]") != std::string::npos);
+  CHECK(acp::agent_definition(false).find("tools: [generate_image]") != std::string::npos);
+  CHECK(acp::agent_definition(true).find("tools: [search_web, generate_image]") !=
+        std::string::npos);
   CHECK(acp::tool_allowed("search_web", true));
   CHECK_FALSE(acp::tool_allowed("search_web", false));
   CHECK_FALSE(acp::tool_allowed("read_file", true));

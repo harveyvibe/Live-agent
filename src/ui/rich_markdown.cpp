@@ -1,6 +1,7 @@
 #include "ui/rich_markdown.hpp"
 
 #include "core/utf8.hpp"
+#include "ui/image_viewer.hpp"
 
 #include "win32/win_utils.hpp"
 
@@ -350,6 +351,7 @@ void RichMarkdownView::set_assistant_label(std::string_view label) {
 }
 
 void RichMarkdownView::clear() {
+  images_.clear();
   last_markdown_.clear();
   last_sources_.clear();
   plain_status_mode_ = false;
@@ -372,6 +374,7 @@ void RichMarkdownView::set_plain_status(std::string_view text, COLORREF color,
   if (body_font_ == nullptr)
     apply_theme(theme);
   plain_status_mode_ = true;
+  images_.clear();
   plain_status_text_.assign(text);
   plain_status_color_ = color;
   last_markdown_.clear();
@@ -384,18 +387,20 @@ void RichMarkdownView::set_plain_status(std::string_view text, COLORREF color,
 
 void RichMarkdownView::set_markdown(std::string_view markdown,
                                     const std::vector<core::Source>& sources,
-                                    const ResolvedTheme& theme) {
+                                    const ResolvedTheme& theme, ReplyImages images) {
   if (!hwnd_)
     return;
   if (body_font_ == nullptr)
     apply_theme(theme);
-  if (!plain_status_mode_ && markdown == last_markdown_ && sources.size() == last_sources_.size()) {
+  if (images.empty() && !plain_status_mode_ && markdown == last_markdown_ &&
+      sources.size() == last_sources_.size()) {
     return;
   }
 
   const bool near_bottom = (max_scroll() - scroll_y_) <= static_cast<int>(28 * colors_.scale);
   plain_status_mode_ = false;
   last_markdown_.assign(markdown);
+  images_ = std::move(images);
   last_sources_ = sources;
   sel_anchor_ = 0;
   sel_focus_ = 0;
@@ -919,6 +924,7 @@ void RichMarkdownView::relayout(bool stick_bottom) {
     bool underline = false;
     bool bold = false;
     std::shared_ptr<MathBox> math;
+    std::shared_ptr<ReplyImage> image;
     int w = 0;
     int h = 0;
     int baseline = 0;
@@ -983,6 +989,24 @@ void RichMarkdownView::relayout(bool stick_bottom) {
     };
 
     for (const auto& it : items) {
+      if (it.image) {
+        if (!cur.segments.empty())
+          commit_line();
+        Segment seg;
+        seg.kind = Segment::Kind::Image;
+        seg.image = it.image;
+        auto& bitmap = *it.image->bitmap;
+        seg.w = std::min(max_w, static_cast<int>(bitmap.GetWidth()));
+        seg.h = std::max(1, MulDiv(seg.w, bitmap.GetHeight(), bitmap.GetWidth()));
+        seg.x = left_x;
+        seg.baseline = seg.h;
+        seg.text_start = plain_text_.size();
+        plain_text_.append(it.text);
+        seg.text_end = plain_text_.size();
+        cur.segments.push_back(std::move(seg));
+        commit_line();
+        continue;
+      }
       // Skip leading whitespace on a fresh wrapped line
       if (cur.segments.empty() && it.kind == Segment::Kind::Text && it.text == L" ") {
         continue;
@@ -1141,6 +1165,21 @@ void RichMarkdownView::relayout(bool stick_bottom) {
         items.push_back(std::move(fi));
         break;
       }
+      case core::InlineStyle::Image: {
+        const auto found = images_.find(sp.url);
+        const auto label = sp.text.empty() ? L"Image" : win32::utf8_to_wide(sp.text);
+        if (found != images_.end() && found->second) {
+          FlowItem item;
+          item.image = found->second;
+          item.text = L"[" + label + L"]";
+          items.push_back(std::move(item));
+        } else {
+          const bool link = sp.url.starts_with("https://");
+          push_text_tokens(L"[" + label + L"]", base_font, link ? colors_.link : colors_.muted_text,
+                           link ? sp.url : "", link, false);
+        }
+        break;
+      }
       case core::InlineStyle::Link: {
         push_text_tokens(win32::utf8_to_wide(sp.text), base_font, colors_.link, sp.url, true,
                          heading_mode);
@@ -1218,6 +1257,69 @@ void RichMarkdownView::relayout(bool stick_bottom) {
 
   for (std::size_t b = 0; b < doc.blocks.size(); ++b) {
     const auto& blk = doc.blocks[b];
+
+    if (blk.kind == core::BlockKind::Table) {
+      const int pad = static_cast<int>(std::llround(7 * s));
+      const int columns = static_cast<int>(blk.alignment.size());
+      const int per_band = std::min(columns, std::max(1, content_w / (pad * 8)));
+      for (std::size_t r = 0; r < blk.rows.size(); ++r) {
+        const auto& row = blk.rows[r];
+        int bottom = y;
+        std::size_t first_card = cards_.size();
+        for (int c = 0; c < columns; ++c) {
+          const int index = c % per_band;
+          const int left = content_left + content_w * index / per_band;
+          const int right = content_left + content_w * (index + 1) / per_band;
+          const int width = right - left - 2 * pad;
+          const int top = y;
+          y += pad;
+          if (static_cast<std::size_t>(c) < row.size() && !row[c].empty()) {
+            auto items = build_flow_from_spans(row[c], r ? body_font_ : body_bold_font_,
+                                               colors_.foreground, r == 0, false);
+            for (auto& item : items) {
+              if (item.w > width && item.kind != Segment::Kind::Text) {
+                item.font = item.kind == Segment::Kind::Math ? body_font_ : code_font_;
+                item.kind = Segment::Kind::Text;
+                item.w = measure_text(item.font, item.text, item.baseline, item.h);
+              }
+            }
+            const auto start = lines_.size();
+            const auto before = plain_text_.size();
+            flow_items(items, left + pad, width, line_lead / 2, L"", 0, nullptr, 0);
+            if (plain_text_.size() > before && plain_text_.back() == L'\n')
+              plain_text_.pop_back();
+            for (auto i = start; i < lines_.size(); ++i) {
+              auto& line = lines_[i];
+              line.cell_left = left;
+              line.cell_right = right;
+              if (line.segments.empty())
+                continue;
+              const auto& last = line.segments.back();
+              const int gap = std::max(0, right - pad - last.x - last.w);
+              const auto align = blk.alignment[c];
+              for (auto& seg : line.segments)
+                seg.x += align == core::TableAlign::Center  ? gap / 2
+                         : align == core::TableAlign::Right ? gap
+                                                            : 0;
+            }
+          }
+          plain_text_.push_back(c + 1 == columns ? L'\n' : L'\t');
+          bottom = std::max(bottom, std::max(y + pad, top + 4 * pad));
+          CardRect card;
+          card.kind = r ? CardRect::Kind::TableCell : CardRect::Kind::TableHeader;
+          card.rc = RECT{left, top, right, bottom};
+          cards_.push_back(std::move(card));
+          y = top;
+          if (index + 1 == per_band || c + 1 == columns) {
+            for (; first_card < cards_.size(); ++first_card)
+              cards_[first_card].rc.bottom = bottom;
+            y = bottom;
+          }
+        }
+      }
+      y += para_gap;
+      continue;
+    }
 
     if (blk.kind == core::BlockKind::HorizontalRule) {
       y += static_cast<int>(std::llround(6 * s));
@@ -1471,8 +1573,10 @@ std::size_t RichMarkdownView::hit_test_char(int mx, int my) const {
 
   const VisualLine* best_line = &lines_.front();
   for (const auto& ln : lines_) {
+    if (ln.cell_right && (mx < ln.cell_left || mx >= ln.cell_right))
+      continue;
     if (doc_y < ln.y)
-      break;
+      continue;
     best_line = &ln;
     if (doc_y <= ln.y + ln.h)
       break;
@@ -1494,7 +1598,7 @@ std::size_t RichMarkdownView::hit_test_char(int mx, int my) const {
       break;
     }
     if (mx <= seg.x + seg.w) {
-      if (seg.kind == Segment::Kind::Math) {
+      if (seg.kind == Segment::Kind::Math || seg.kind == Segment::Kind::Image) {
         result = (mx < seg.x + seg.w / 2) ? seg.text_start : seg.text_end;
       } else if (hdc && seg.font && !seg.text.empty()) {
         const int pad = (seg.kind == Segment::Kind::CodePill)
@@ -1529,6 +1633,19 @@ std::size_t RichMarkdownView::hit_test_char(int mx, int my) const {
   if (hdc)
     ReleaseDC(hwnd_, hdc);
   return std::min(result, plain_text_.size());
+}
+
+std::shared_ptr<ReplyImage> RichMarkdownView::hit_test_image(int mx, int my) const {
+  const int y = my + scroll_y_;
+  for (const auto& line : lines_) {
+    if (y < line.y || y >= line.y + line.h)
+      continue;
+    for (const auto& seg : line.segments) {
+      if (seg.image && mx >= seg.x && mx < seg.x + seg.w && y >= seg.y && y < seg.y + seg.h)
+        return seg.image;
+    }
+  }
+  return {};
 }
 
 std::string RichMarkdownView::hit_test_link(int mx, int my) const {
@@ -1622,6 +1739,15 @@ void RichMarkdownView::paint(HDC hdc, const RECT& client) {
         fill_rounded_rect(g, static_cast<float>(card.rc.left), static_cast<float>(top),
                           static_cast<float>(card.rc.right - card.rc.left),
                           static_cast<float>(bot - top), 1.5f, colors_.accent);
+      } else if (card.kind == CardRect::Kind::TableHeader ||
+                 card.kind == CardRect::Kind::TableCell) {
+        const Gdiplus::Rect rect(card.rc.left, top, card.rc.right - card.rc.left, bot - top);
+        if (card.kind == CardRect::Kind::TableHeader) {
+          Gdiplus::SolidBrush fill(to_gp(colors_.code_block_bg));
+          g.FillRectangle(&fill, rect);
+        }
+        Gdiplus::Pen border(to_gp(colors_.border), 1.0f);
+        g.DrawRectangle(&border, rect);
       } else if (card.kind == CardRect::Kind::HorizontalRule) {
         Gdiplus::Pen pen(to_gp(colors_.border), 1.0f);
         g.DrawLine(&pen, static_cast<float>(card.rc.left), static_cast<float>(top),
@@ -1664,6 +1790,12 @@ void RichMarkdownView::paint(HDC hdc, const RECT& client) {
       const bool selected =
           (sel_hi > sel_lo) && (seg.text_end > sel_lo) && (seg.text_start < sel_hi);
 
+      if (seg.image) {
+        Gdiplus::Graphics g(mem_dc);
+        g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+        g.DrawImage(seg.image->bitmap.get(), seg.x, sy, seg.w, seg.h);
+        continue;
+      }
       // Paint rounded pill background for inline code
       if (seg.kind == Segment::Kind::CodePill) {
         Gdiplus::Graphics g(mem_dc);
@@ -1792,7 +1924,7 @@ LRESULT RichMarkdownView::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
       const RECT thumb = scrollbar_thumb_rect(client);
       if (thumb.right > thumb.left && pt.x >= thumb.left - 4) {
         SetCursor(LoadCursorW(nullptr, IDC_ARROW));
-      } else if (!hit_test_link(pt.x, pt.y).empty()) {
+      } else if (hit_test_image(pt.x, pt.y) || !hit_test_link(pt.x, pt.y).empty()) {
         SetCursor(LoadCursorW(nullptr, IDC_HAND));
       } else {
         SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
@@ -1823,6 +1955,7 @@ LRESULT RichMarkdownView::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
 
+    pressed_image_ = hit_test_image(mx, my);
     const std::size_t idx = hit_test_char(mx, my);
     sel_anchor_ = idx;
     sel_focus_ = idx;
@@ -1867,6 +2000,10 @@ LRESULT RichMarkdownView::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
       selecting_ = false;
       ReleaseCapture();
       if (sel_anchor_ == sel_focus_) {
+        if (auto image = pressed_image_.lock(); image && image == hit_test_image(mx, my)) {
+          show_image_viewer(GetParent(hwnd_), std::move(image));
+          return 0;
+        }
         const std::string url = hit_test_link(mx, my);
         if (!url.empty()) {
           ShellExecuteW(nullptr, L"open", win32::utf8_to_wide(url).c_str(), nullptr, nullptr,
@@ -1901,8 +2038,12 @@ LRESULT RichMarkdownView::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
   }
   case WM_RBUTTONUP: {
     POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+    auto image = hit_test_image(pt.x, pt.y);
     ClientToScreen(hwnd_, &pt);
-    show_context_menu(pt.x, pt.y);
+    if (image)
+      show_image_menu(hwnd_, pt, std::move(image));
+    else
+      show_context_menu(pt.x, pt.y);
     return 0;
   }
   case WM_KEYDOWN: {
