@@ -22,7 +22,7 @@ description: End-to-end automated Git branch, Windows verification gate, and Git
    ```powershell
    git checkout -b <type>/<short-slug>
    ```
-   Allowed `<type>` prefixes (matched by `.github/workflows/auto-pr.yml`): `feat`, `fix`, `refactor`, `chore`, `docs`.
+   Allowed `<type>` prefixes: `feat`, `fix`, `refactor`, `chore`, `docs`.
 4. **Parallel tasks in T3 Code:** Use T3's native Worktree mode or `delegate_task` with `isolation: "worktree"`.
 
 ---
@@ -49,20 +49,11 @@ description: End-to-end automated Git branch, Windows verification gate, and Git
 
 ## 3. Push & Open Pull Request Automatically
 
-### Option A — Local one-command script (recommended)
+### Local one-command script
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\open-pr.ps1
 ```
 Supports `-Base <branch>`, `-Title "<title>"`, `-Preset windows-mingw-release`, `-SkipVerify`, and `-Draft`.
-
-### Option B — Push feature branch to trigger GitHub Actions Auto-PR
-```powershell
-git push -u origin HEAD
-```
-Pushing any `feat/**`, `feature/**`, `fix/**`, `chore/**`, `refactor/**`, or `docs/**` branch triggers `.github/workflows/auto-pr.yml` on `windows-latest` (`pwsh`), opening a PR automatically if none exists yet.
-
-> **GitHub repo setting required for Option B:**
-> *Settings > Actions > General > Workflow permissions > Allow GitHub Actions to create and approve pull requests*.
 
 ### Monitor Windows CI checks
 ```powershell
