@@ -142,6 +142,57 @@ TEST_CASE("parse_markdown handles blocks, inline styles, unclosed fences, and ci
   CHECK(doc.blocks[3].raw_code == "print(1)");
 }
 
+TEST_CASE("parse_markdown handles LaTeX inline/display math, bold inline code, and currency") {
+  const std::string md = "- **`/boost`**: Deep reasoning, costs $5 and $10.\n"
+                         "Inline math $E = mc^2$ and \\(\\alpha + \\beta\\).\n"
+                         "$$\n"
+                         "\\int_0^\\infty e^{-x^2}\\,dx = \\frac{\\sqrt{\\pi}}{2}\n"
+                         "$$\n"
+                         "\\[ a^2 + b^2 = c^2 \\]\n"
+                         "1. Ordered item\n"
+                         "---\n";
+
+  const auto doc = parse_markdown(md);
+  REQUIRE(doc.blocks.size() == 6u);
+
+  // Bullet with bold inline code (no literal backticks) + currency preserved as plain text
+  CHECK(doc.blocks[0].kind == BlockKind::ListItem);
+  REQUIRE(!doc.blocks[0].spans.empty());
+  CHECK(doc.blocks[0].spans[0].style == InlineStyle::BoldCode);
+  CHECK(doc.blocks[0].spans[0].text == "/boost");
+  bool saw_inline_math_in_currency = false;
+  for (const auto& sp : doc.blocks[0].spans) {
+    if (sp.style == InlineStyle::InlineMath)
+      saw_inline_math_in_currency = true;
+  }
+  CHECK(!saw_inline_math_in_currency);
+
+  // Inline $...$ and \(...\)
+  CHECK(doc.blocks[1].kind == BlockKind::Paragraph);
+  int inline_math_count = 0;
+  for (const auto& sp : doc.blocks[1].spans) {
+    if (sp.style == InlineStyle::InlineMath) {
+      ++inline_math_count;
+    }
+  }
+  CHECK(inline_math_count == 2);
+
+  // Multi-line $$...$$ display math block
+  CHECK(doc.blocks[2].kind == BlockKind::MathBlock);
+  CHECK(doc.blocks[2].raw_math.find("\\frac{\\sqrt{\\pi}}{2}") != std::string::npos);
+
+  // Single-line \[...\] display math block
+  CHECK(doc.blocks[3].kind == BlockKind::MathBlock);
+  CHECK(doc.blocks[3].raw_math == "a^2 + b^2 = c^2");
+
+  // Ordered list item
+  CHECK(doc.blocks[4].kind == BlockKind::OrderedListItem);
+  CHECK(doc.blocks[4].list_marker == "1.");
+
+  // Horizontal rule
+  CHECK(doc.blocks[5].kind == BlockKind::HorizontalRule);
+}
+
 TEST_CASE("format_reply_for_copy appends Sources when present") {
   CHECK(format_reply_for_copy("Answer text") == "Answer text");
 

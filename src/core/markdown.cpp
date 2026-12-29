@@ -16,6 +16,100 @@ std::string find_source_url(const std::vector<Source>& sources, std::size_t id) 
   return {};
 }
 
+bool is_horizontal_rule(std::string_view trimmed) {
+  if (trimmed.size() < 3)
+    return false;
+  char marker = '\0';
+  int count = 0;
+  for (char c : trimmed) {
+    if (c == ' ' || c == '\t')
+      continue;
+    if (c != '-' && c != '*' && c != '_')
+      return false;
+    if (marker == '\0')
+      marker = c;
+    else if (c != marker)
+      return false;
+    ++count;
+  }
+  return count >= 3;
+}
+
+bool parse_ordered_list_prefix(std::string_view trimmed, std::string& marker_out,
+                               std::string_view& rest_out) {
+  std::size_t i = 0;
+  while (i < trimmed.size() && std::isdigit(static_cast<unsigned char>(trimmed[i])) && i < 6) {
+    ++i;
+  }
+  if (i == 0 || i + 1 >= trimmed.size())
+    return false;
+  if ((trimmed[i] != '.' && trimmed[i] != ')') || trimmed[i + 1] != ' ')
+    return false;
+  marker_out = std::string(trimmed.substr(0, i + 1));
+  rest_out = utf8::trim_ascii(trimmed.substr(i + 2));
+  return true;
+}
+
+std::size_t find_closing_inline_dollar(std::string_view line, std::size_t open_pos) {
+  // Opening '$' must not be followed by space or another '$'
+  if (open_pos + 1 >= line.size() || line[open_pos + 1] == ' ' || line[open_pos + 1] == '\t' ||
+      line[open_pos + 1] == '$') {
+    return std::string_view::npos;
+  }
+  for (std::size_t j = open_pos + 1; j < line.size(); ++j) {
+    if (line[j] == '\\' && j + 1 < line.size()) {
+      ++j;
+      continue;
+    }
+    if (line[j] == '$') {
+      // Closing '$' must not be preceded by whitespace and must not be followed by an ASCII digit
+      if (line[j - 1] == ' ' || line[j - 1] == '\t') {
+        return std::string_view::npos;
+      }
+      if (j + 1 < line.size() && std::isdigit(static_cast<unsigned char>(line[j + 1]))) {
+        return std::string_view::npos;
+      }
+      return j;
+    }
+  }
+  return std::string_view::npos;
+}
+
+void append_bold_inner(std::string_view inner, std::vector<InlineSpan>& spans) {
+  std::size_t p = 0;
+  std::string buf;
+  auto flush = [&]() {
+    if (!buf.empty()) {
+      spans.push_back(InlineSpan{InlineStyle::Bold, std::move(buf), {}});
+      buf.clear();
+    }
+  };
+  while (p < inner.size()) {
+    if (inner[p] == '`') {
+      const std::size_t end = inner.find('`', p + 1);
+      if (end != std::string_view::npos && end > p + 1) {
+        flush();
+        spans.push_back(
+            InlineSpan{InlineStyle::BoldCode, std::string(inner.substr(p + 1, end - p - 1)), {}});
+        p = end + 1;
+        continue;
+      }
+    }
+    if (inner[p] == '$') {
+      const std::size_t end = find_closing_inline_dollar(inner, p);
+      if (end != std::string_view::npos && end > p + 1) {
+        flush();
+        spans.push_back(
+            InlineSpan{InlineStyle::InlineMath, std::string(inner.substr(p + 1, end - p - 1)), {}});
+        p = end + 1;
+        continue;
+      }
+    }
+    buf.push_back(inner[p++]);
+  }
+  flush();
+}
+
 std::vector<InlineSpan> parse_inline(std::string_view line, const std::vector<Source>& sources) {
   std::vector<InlineSpan> spans;
   std::string plain;
@@ -29,6 +123,27 @@ std::vector<InlineSpan> parse_inline(std::string_view line, const std::vector<So
 
   std::size_t i = 0;
   while (i < line.size()) {
+    // Inline LaTeX: \(...\)
+    if (line[i] == '\\' && i + 1 < line.size() && line[i + 1] == '(') {
+      const std::size_t end = line.find("\\)", i + 2);
+      if (end != std::string_view::npos && end > i + 2) {
+        flush_plain();
+        spans.push_back(InlineSpan{InlineStyle::InlineMath,
+                                   std::string(utf8::trim_ascii(line.substr(i + 2, end - i - 2))),
+                                   {}});
+        i = end + 2;
+        continue;
+      }
+    }
+
+    // Escaped markdown punctuation (\$, \*, \`)
+    if (line[i] == '\\' && i + 1 < line.size() &&
+        (line[i + 1] == '$' || line[i + 1] == '*' || line[i + 1] == '`')) {
+      plain.push_back(line[i + 1]);
+      i += 2;
+      continue;
+    }
+
     // Inline code: `...`
     if (line[i] == '`') {
       const std::size_t end = line.find('`', i + 1);
@@ -41,13 +156,50 @@ std::vector<InlineSpan> parse_inline(std::string_view line, const std::vector<So
       }
     }
 
-    // Bold: **...**
+    // Inline math: $$...$$ embedded inside a line, or $...$
+    if (line[i] == '$') {
+      if (i + 1 < line.size() && line[i + 1] == '$') {
+        const std::size_t end = line.find("$$", i + 2);
+        if (end != std::string_view::npos && end > i + 2) {
+          flush_plain();
+          spans.push_back(InlineSpan{
+              InlineStyle::InlineMath,
+              std::string(utf8::trim_ascii(line.substr(i + 2, end - i - 2))),
+              {},
+          });
+          i = end + 2;
+          continue;
+        }
+      } else {
+        const std::size_t end = find_closing_inline_dollar(line, i);
+        if (end != std::string_view::npos && end > i + 1) {
+          flush_plain();
+          spans.push_back(InlineSpan{
+              InlineStyle::InlineMath, std::string(line.substr(i + 1, end - i - 1)), {}});
+          i = end + 1;
+          continue;
+        }
+      }
+    }
+
+    // Bold + Italic: ***...***
+    if (i + 2 < line.size() && line[i] == '*' && line[i + 1] == '*' && line[i + 2] == '*') {
+      const std::size_t end = line.find("***", i + 3);
+      if (end != std::string_view::npos && end > i + 3) {
+        flush_plain();
+        spans.push_back(
+            InlineSpan{InlineStyle::BoldItalic, std::string(line.substr(i + 3, end - i - 3)), {}});
+        i = end + 3;
+        continue;
+      }
+    }
+
+    // Bold: **...** (also resolves nested `code` pills cleanly without literal backticks)
     if (i + 1 < line.size() && line[i] == '*' && line[i + 1] == '*') {
       const std::size_t end = line.find("**", i + 2);
       if (end != std::string_view::npos && end > i + 2) {
         flush_plain();
-        spans.push_back(
-            InlineSpan{InlineStyle::Bold, std::string(line.substr(i + 2, end - i - 2)), {}});
+        append_bold_inner(line.substr(i + 2, end - i - 2), spans);
         i = end + 2;
         continue;
       }
@@ -58,8 +210,13 @@ std::vector<InlineSpan> parse_inline(std::string_view line, const std::vector<So
       const std::size_t end = line.find('*', i + 1);
       if (end != std::string_view::npos && end > i + 1) {
         flush_plain();
-        spans.push_back(
-            InlineSpan{InlineStyle::Italic, std::string(line.substr(i + 1, end - i - 1)), {}});
+        const std::string_view inner = line.substr(i + 1, end - i - 1);
+        if (inner.size() >= 3 && inner.front() == '`' && inner.back() == '`') {
+          spans.push_back(
+              InlineSpan{InlineStyle::Code, std::string(inner.substr(1, inner.size() - 2)), {}});
+        } else {
+          spans.push_back(InlineSpan{InlineStyle::Italic, std::string(inner), {}});
+        }
         i = end + 1;
         continue;
       }
@@ -122,6 +279,22 @@ MarkdownDocument parse_markdown(std::string_view input, const std::vector<Source
   std::string code_lang;
   std::string code_buf;
 
+  enum class MathFence { None, Dollar, Bracket };
+  MathFence in_math = MathFence::None;
+  std::string math_buf;
+
+  auto flush_math_block = [&]() {
+    const std::string_view body = utf8::trim_ascii(math_buf);
+    if (!body.empty()) {
+      MarkdownBlock blk;
+      blk.kind = BlockKind::MathBlock;
+      blk.raw_math = std::string(body);
+      doc.blocks.push_back(std::move(blk));
+    }
+    in_math = MathFence::None;
+    math_buf.clear();
+  };
+
   std::size_t pos = 0;
   while (pos <= normalized.size()) {
     const std::size_t nl = normalized.find('\n', pos);
@@ -131,7 +304,25 @@ MarkdownDocument parse_markdown(std::string_view input, const std::vector<Source
 
     const std::string_view trimmed = utf8::trim_ascii(line);
 
-    if (trimmed.starts_with("```")) {
+    if (in_math != MathFence::None) {
+      const std::string_view close_tok = (in_math == MathFence::Dollar) ? "$$" : "\\]";
+      if (trimmed == close_tok) {
+        flush_math_block();
+      } else if (trimmed.ends_with(close_tok)) {
+        const std::string_view prefix =
+            utf8::trim_ascii(trimmed.substr(0, trimmed.size() - close_tok.size()));
+        if (!prefix.empty()) {
+          if (!math_buf.empty())
+            math_buf.push_back('\n');
+          math_buf.append(prefix);
+        }
+        flush_math_block();
+      } else {
+        if (!math_buf.empty())
+          math_buf.push_back('\n');
+        math_buf.append(line);
+      }
+    } else if (trimmed.starts_with("```")) {
       if (!in_code) {
         in_code = true;
         code_lang = std::string(utf8::trim_ascii(trimmed.substr(3)));
@@ -150,17 +341,49 @@ MarkdownDocument parse_markdown(std::string_view input, const std::vector<Source
       if (!code_buf.empty())
         code_buf.push_back('\n');
       code_buf.append(line);
+    } else if (trimmed.starts_with("$$")) {
+      if (trimmed.size() > 4 && trimmed.ends_with("$$")) {
+        const std::string_view inner = utf8::trim_ascii(trimmed.substr(2, trimmed.size() - 4));
+        if (!inner.empty()) {
+          MarkdownBlock blk;
+          blk.kind = BlockKind::MathBlock;
+          blk.raw_math = std::string(inner);
+          doc.blocks.push_back(std::move(blk));
+        }
+      } else {
+        in_math = MathFence::Dollar;
+        math_buf = std::string(utf8::trim_ascii(trimmed.substr(2)));
+      }
+    } else if (trimmed.starts_with("\\[")) {
+      if (trimmed.size() > 4 && trimmed.ends_with("\\]")) {
+        const std::string_view inner = utf8::trim_ascii(trimmed.substr(2, trimmed.size() - 4));
+        if (!inner.empty()) {
+          MarkdownBlock blk;
+          blk.kind = BlockKind::MathBlock;
+          blk.raw_math = std::string(inner);
+          doc.blocks.push_back(std::move(blk));
+        }
+      } else {
+        in_math = MathFence::Bracket;
+        math_buf = std::string(utf8::trim_ascii(trimmed.substr(2)));
+      }
     } else if (!trimmed.empty()) {
       // Heading (#..######).
       std::size_t hashes = 0;
       while (hashes < trimmed.size() && trimmed[hashes] == '#' && hashes < 6) {
         ++hashes;
       }
+      std::string ord_marker;
+      std::string_view ord_rest;
       if (hashes > 0 && hashes < trimmed.size() && trimmed[hashes] == ' ') {
         MarkdownBlock blk;
         blk.kind = BlockKind::Heading;
         blk.heading_level = static_cast<int>(hashes);
         blk.spans = parse_inline(utf8::trim_ascii(trimmed.substr(hashes + 1)), sources);
+        doc.blocks.push_back(std::move(blk));
+      } else if (is_horizontal_rule(trimmed)) {
+        MarkdownBlock blk;
+        blk.kind = BlockKind::HorizontalRule;
         doc.blocks.push_back(std::move(blk));
       } else if (trimmed.starts_with("> ")) {
         MarkdownBlock blk;
@@ -171,6 +394,12 @@ MarkdownDocument parse_markdown(std::string_view input, const std::vector<Source
         MarkdownBlock blk;
         blk.kind = BlockKind::ListItem;
         blk.spans = parse_inline(trimmed.substr(2), sources);
+        doc.blocks.push_back(std::move(blk));
+      } else if (parse_ordered_list_prefix(trimmed, ord_marker, ord_rest)) {
+        MarkdownBlock blk;
+        blk.kind = BlockKind::OrderedListItem;
+        blk.list_marker = std::move(ord_marker);
+        blk.spans = parse_inline(ord_rest, sources);
         doc.blocks.push_back(std::move(blk));
       } else {
         MarkdownBlock blk;
@@ -185,13 +414,16 @@ MarkdownDocument parse_markdown(std::string_view input, const std::vector<Source
     pos = nl + 1;
   }
 
-  // Handle streaming unclosed code block gracefully.
+  // Handle streaming unclosed code or math blocks gracefully.
   if (in_code) {
     MarkdownBlock blk;
     blk.kind = BlockKind::CodeBlock;
     blk.language = code_lang;
     blk.raw_code = code_buf;
     doc.blocks.push_back(std::move(blk));
+  }
+  if (in_math != MathFence::None) {
+    flush_math_block();
   }
 
   return doc;

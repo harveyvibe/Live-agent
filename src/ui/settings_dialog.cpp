@@ -80,6 +80,7 @@ enum ControlId : int {
   kApChatHeight = 514,
   kApSettingsHeight = 515,
   kApMotion = 516,
+  kApOpacity = 517,
 
   // Voice & Skills
   kVcAutoSidecar = 601,
@@ -162,6 +163,7 @@ struct SettingsState {
   HWND ap_chath = nullptr;
   HWND ap_setth = nullptr;
   HWND ap_motion = nullptr;
+  HWND ap_opacity = nullptr;
 
   HWND vc_auto_sidecar = nullptr;
   HWND vc_barge_in = nullptr;
@@ -430,6 +432,7 @@ void save_settings(HWND hwnd, SettingsState& st) {
     cfg.appearance.chat_max_height = static_cast<std::uint16_t>(std::stoul(get_text(st.ap_chath)));
     cfg.appearance.settings_max_height =
         static_cast<std::uint16_t>(std::stoul(get_text(st.ap_setth)));
+    cfg.appearance.opacity = static_cast<std::uint8_t>(std::stoul(get_text(st.ap_opacity)));
   } catch (...) {
     set_text(st.status_label, "Appearance sizes must be valid positive integers.");
     return;
@@ -709,6 +712,11 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                              256, 118, 100, kApMotion);
     populate_combo(st->ap_motion, {L"System", L"On", L"Off"},
                    static_cast<int>(st->draft.appearance.reduce_motion));
+
+    add_ctrl(hwnd, 3, *st, L"STATIC", L"Opacity (40-100):", 0, 0, 324, 292, 104, 20);
+    st->ap_opacity =
+        add_ctrl(hwnd, 3, *st, L"EDIT", std::to_wstring(st->draft.appearance.opacity).c_str(),
+                 WS_TABSTOP | ES_NUMBER, WS_EX_CLIENTEDGE, 434, 288, 72, 24, kApOpacity);
 
     // Page 4: Voice & Skills
     st->vc_auto_sidecar =

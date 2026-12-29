@@ -45,6 +45,7 @@ TEST_CASE("AppConfig and Appearance defaults match specification") {
   CHECK(cfg.appearance.window_width == 510u);
   CHECK(cfg.appearance.chat_max_height == 900u);
   CHECK(cfg.appearance.settings_max_height == 680u);
+  CHECK(cfg.appearance.opacity == 96u);
   CHECK(cfg.appearance.reduce_motion == MotionPreference::System);
 }
 
@@ -175,6 +176,12 @@ TEST_CASE("AppConfig rejects invalid URL, OCR settings, shortcuts, and appearanc
 
     cfg = AppConfig{};
     cfg.appearance.settings_max_height = 1201;
+    CHECK(cfg.normalized().is_err());
+
+    cfg = AppConfig{};
+    cfg.appearance.opacity = 39;
+    CHECK(cfg.normalized().is_err());
+    cfg.appearance.opacity = 101;
     CHECK(cfg.normalized().is_err());
   }
 }
