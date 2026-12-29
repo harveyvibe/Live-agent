@@ -2,6 +2,7 @@
 
 #include "core/utf8.hpp"
 
+#include "win32/antigravity_provider.hpp"
 #include "win32/autostart.hpp"
 #include "win32/credentials.hpp"
 #include "win32/ollama_provider.hpp"
@@ -30,6 +31,7 @@ enum ControlId : int {
   kThinking = 204,
   kAutostart = 205,
   kAutoUpdates = 206,
+  kBackend = 207,
 
   // Context
   kWebSearch = 301,
@@ -84,6 +86,7 @@ struct SettingsState {
   std::vector<HWND> pages[4];
 
   HWND base_url = nullptr;
+  HWND backend = nullptr;
   HWND model_combo = nullptr;
   HWND thinking = nullptr;
   HWND autostart = nullptr;
@@ -175,7 +178,32 @@ void populate_combo(HWND combo, const std::vector<const wchar_t*>& items, int se
   SendMessageW(combo, CB_SETCURSEL, selected_idx, 0);
 }
 
+bool antigravity_selected(const SettingsState& st) {
+  return SendMessageW(st.backend, CB_GETCURSEL, 0, 0) == 0;
+}
+
+// Fills the model list for the selected backend and shows its saved model.
+void show_backend_model(SettingsState& st) {
+  SendMessageW(st.model_combo, CB_RESETCONTENT, 0, 0);
+  std::string current = st.draft.model.value_or("");
+  if (antigravity_selected(st)) {
+    win32::AntigravityProvider provider{win32::AntigravityOptions{}};
+    if (auto models = provider.list_models()) {
+      for (const auto& m : models.value()) {
+        const std::wstring name = win32::utf8_to_wide(m.name);
+        SendMessageW(st.model_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(name.c_str()));
+      }
+    }
+    current = st.draft.antigravity_model;
+  }
+  set_text(st.model_combo, current);
+}
+
 void refresh_models(SettingsState& st) {
+  if (antigravity_selected(st)) {
+    show_backend_model(st);
+    return;
+  }
   const std::string url = get_text(st.base_url);
   set_text(st.status_label, "Checking Ollama models...");
   UpdateWindow(st.status_label);
@@ -216,7 +244,13 @@ void refresh_models(SettingsState& st) {
 void save_settings(HWND hwnd, SettingsState& st) {
   core::AppConfig cfg = st.draft;
   cfg.ollama_base_url = get_text(st.base_url);
-  cfg.model = get_opt_text(st.model_combo);
+  if (antigravity_selected(st)) {
+    cfg.backend = core::Backend::Antigravity;
+    cfg.antigravity_model = get_text(st.model_combo);
+  } else {
+    cfg.backend = core::Backend::Ollama;
+    cfg.model = get_opt_text(st.model_combo);
+  }
   cfg.thinking = (SendMessageW(st.thinking, BM_GETCHECK, 0, 0) == BST_CHECKED);
   cfg.automatic_updates = (SendMessageW(st.auto_updates, BM_GETCHECK, 0, 0) == BST_CHECKED);
 
@@ -339,9 +373,12 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     st->model_combo =
         add_ctrl(hwnd, 0, *st, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWN | WS_VSCROLL, 0, 28, 136,
                  482, 200, kModelCombo);
-    if (st->draft.model.has_value()) {
-      set_text(st->model_combo, *st->draft.model);
-    }
+    add_ctrl(hwnd, 0, *st, L"STATIC", L"Backend:", 0, 0, 28, 286, 160, 20);
+    st->backend = add_ctrl(hwnd, 0, *st, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, 0, 28,
+                           308, 482, 120, kBackend);
+    populate_combo(st->backend, {L"Antigravity CLI (cloud)", L"Ollama (local)"},
+                   st->draft.backend == core::Backend::Ollama ? 1 : 0);
+    show_backend_model(*st);
 
     st->thinking = add_ctrl(hwnd, 0, *st, L"BUTTON", L"Enable model thinking (reasoning mode)",
                             WS_TABSTOP | BS_AUTOCHECKBOX, 0, 28, 180, 420, 24, kThinking);
@@ -358,9 +395,8 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                  st->draft.automatic_updates ? BST_CHECKED : BST_UNCHECKED, 0);
 
     // Page 1: Context
-    st->web_search =
-        add_ctrl(hwnd, 1, *st, L"BUTTON", L"Enable You.com web search & webpage reading",
-                 WS_TABSTOP | BS_AUTOCHECKBOX, 0, 28, 52, 420, 24, kWebSearch);
+    st->web_search = add_ctrl(hwnd, 1, *st, L"BUTTON", L"Enable web search",
+                              WS_TABSTOP | BS_AUTOCHECKBOX, 0, 28, 52, 420, 24, kWebSearch);
     SendMessageW(st->web_search, BM_SETCHECK,
                  st->draft.web_search_enabled ? BST_CHECKED : BST_UNCHECKED, 0);
 
@@ -566,6 +602,10 @@ LRESULT CALLBACK settings_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       set_text(st->status_label, "Shortcuts reset to defaults. Click Save to apply.");
       return 0;
     }
+    case kBackend:
+      if (HIWORD(wp) == CBN_SELCHANGE)
+        show_backend_model(*st);
+      return 0;
     case kSave:
       save_settings(hwnd, *st);
       return 0;

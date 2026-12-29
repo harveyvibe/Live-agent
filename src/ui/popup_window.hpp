@@ -7,6 +7,7 @@
 #include "ui/rich_markdown.hpp"
 #include "ui/theme.hpp"
 
+#include "win32/antigravity_provider.hpp"
 #include "win32/screen_capture.hpp"
 #include "win32/selection_capture.hpp"
 #include "win32/settings_store.hpp"
@@ -69,6 +70,8 @@ private:
   void update_sources_button();
   void set_status(std::string_view text);
   void apply_opacity();
+  void restart_backend();
+  void stop_warmup();
   void start_new_conversation();
   void cancel_active_turn();
   void submit_prompt(const core::PromptIntent& intent);
@@ -119,6 +122,10 @@ private:
   std::string pending_status_;
   core::CancellationToken active_cancel_;
   std::thread worker_;
+  // Kept alive between turns so the CLI only starts once.
+  std::shared_ptr<win32::AntigravityProvider> antigravity_;
+  core::CancellationToken warmup_cancel_;
+  std::thread warmup_;
 };
 
 } // namespace snippet::ui

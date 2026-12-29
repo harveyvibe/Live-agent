@@ -1,5 +1,6 @@
 #include "ui/popup_window.hpp"
 
+#include "core/acp.hpp"
 #include "core/agent.hpp"
 #include "core/markdown.hpp"
 #include "core/popup_position.hpp"
@@ -130,6 +131,7 @@ bool PopupWindow::create(HICON app_icon) {
   layout_controls();
   update_context_banner();
   update_action_buttons();
+  restart_backend();
   return true;
 }
 
@@ -138,6 +140,8 @@ void PopupWindow::destroy() {
   if (worker_.joinable()) {
     worker_.join();
   }
+  stop_warmup();
+  antigravity_.reset();
   if (hwnd_) {
     DestroyWindow(hwnd_);
     hwnd_ = nullptr;
@@ -176,6 +180,28 @@ void PopupWindow::apply_settings(const core::SettingsSnapshot& snapshot) {
                SWP_NOZORDER | SWP_NOACTIVATE);
   layout_controls();
   InvalidateRect(hwnd_, nullptr, TRUE);
+  restart_backend();
+}
+
+void PopupWindow::stop_warmup() {
+  warmup_cancel_.cancel();
+  if (warmup_.joinable())
+    warmup_.join();
+}
+
+void PopupWindow::restart_backend() {
+  cancel_active_turn();
+  stop_warmup();
+  antigravity_.reset();
+  if (settings_.config.backend != core::Backend::Antigravity)
+    return;
+  antigravity_ = std::make_shared<win32::AntigravityProvider>(win32::discover_antigravity(
+      settings_.config.antigravity_dir, settings_.config.web_search_enabled));
+  warmup_cancel_ = core::CancellationToken{};
+  warmup_ = std::thread([provider = antigravity_, cancel = warmup_cancel_,
+                         model = settings_.config.antigravity_model]() {
+    (void)provider->prepare_model(model, cancel, {});
+  });
 }
 
 void PopupWindow::create_controls() {
@@ -472,9 +498,8 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
     return;
   }
   if (!settings_.effective_model.has_value()) {
-    response_view_.set_plain_status(
-        "No Ollama model selected. Open Settings to choose an installed model.", theme_.error_text,
-        theme_);
+    response_view_.set_plain_status("No model selected. Open Settings to choose one.",
+                                    theme_.error_text, theme_);
     return;
   }
 
@@ -550,6 +575,7 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
   const auto prev_sources = conversation_.sources();
   const auto cancel = active_cancel_;
   const HWND target_hwnd = hwnd_;
+  const auto antigravity = antigravity_;
 
   worker_ = std::thread([=]() mutable {
     auto post_status = [&](const std::string& text,
@@ -576,16 +602,22 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
     };
 
     win32::WinHttpClient http;
-    auto prov_res = win32::OllamaProvider::create(http, cfg.ollama_base_url);
-    if (!prov_res) {
-      finish_err(prov_res.error().user_message());
-      return;
+    std::optional<win32::OllamaProvider> ollama;
+    core::LlmProvider* backend = antigravity.get();
+    if (!backend) {
+      auto prov_res = win32::OllamaProvider::create(http, cfg.ollama_base_url);
+      if (!prov_res) {
+        finish_err(prov_res.error().user_message());
+        return;
+      }
+      ollama.emplace(std::move(prov_res.value()));
+      backend = &*ollama;
     }
-    auto& provider = prov_res.value();
+    auto& provider = *backend;
 
     auto prep_res = provider.prepare_model(model, cancel, [&](bool loading) {
       if (loading)
-        post_status("Loading model " + model + "...");
+        post_status((antigravity ? "Starting " : "Loading model ") + model + "...");
     });
     if (!prep_res) {
       finish_err(prep_res.error().user_message());
@@ -606,16 +638,6 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
       }
     }
 
-    core::agent::ToolContext tool_ctx;
-    tool_ctx.web_enabled = !is_quick_action && cfg.web_search_enabled;
-    tool_ctx.attachments =
-        is_quick_action ? std::vector<core::AttachmentInfo>{} : attachments_snapshot.infos();
-
-    std::optional<std::string> api_key;
-    if (auto k = win32::read_search_api_key(); k && k.value().has_value()) {
-      api_key = *k.value();
-    }
-
     auto stream_cb = [&](const core::GenerationEvent& ev) {
       if (ev.kind == core::GenerationEventKind::Reset) {
         PostMessageW(target_hwnd, kMsgStreamReset, 0, 0);
@@ -626,6 +648,43 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
         }
       }
     };
+
+    if (antigravity) {
+      // The CLI brings its own web search, so TempLLM's tool loop is not involved.
+      post_status("Working...");
+      core::set_web_search_context(gen_req.messages, cfg.web_search_enabled
+                                                         ? core::WebSearchState::Enabled
+                                                         : core::WebSearchState::Disabled);
+      auto history = gen_req.messages;
+      if (!is_quick_action && !gen_req.messages.empty()) {
+        gen_req.messages.back().content += core::acp::inline_attachments(attachments_snapshot);
+      }
+      auto reply = provider.stream_chat(gen_req, cancel, stream_cb, {});
+      if (!reply) {
+        finish_err(reply.error().user_message());
+        return;
+      }
+      auto* done = new TurnDonePayload{};
+      done->identity = identity;
+      done->success = true;
+      done->final_text = std::move(reply.value().content);
+      done->history_without_final = std::move(history);
+      done->sources = prev_sources;
+      if (!PostMessageW(target_hwnd, kMsgTurnDone, 0, reinterpret_cast<LPARAM>(done))) {
+        delete done;
+      }
+      return;
+    }
+
+    core::agent::ToolContext tool_ctx;
+    tool_ctx.web_enabled = !is_quick_action && cfg.web_search_enabled;
+    tool_ctx.attachments =
+        is_quick_action ? std::vector<core::AttachmentInfo>{} : attachments_snapshot.infos();
+
+    std::optional<std::string> api_key;
+    if (auto k = win32::read_search_api_key(); k && k.value().has_value()) {
+      api_key = *k.value();
+    }
 
     auto exec_cb = [&](const core::agent::ToolRequest& treq)
         -> core::Result<core::agent::ToolOutput, core::ProviderError> {

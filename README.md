@@ -45,7 +45,8 @@ All shortcuts can be customized or cleared (disabled) in Settings (`src/core/set
 
 ### Runtime
 - **Windows 10 / 11 (x64)** (`_WIN32_WINNT=0x0A00`).
-- **[Ollama](https://ollama.com)** running locally (default: `http://localhost:11434`). You can override the selected model via the `SNIPPET_OLLAMA_MODEL` environment variable.
+- **Antigravity CLI** (`agy`), signed in. This is the default backend: chat, screenshots and attached files are sent to Google. Accounts signed in through T3 Code are picked up automatically; set `antigravityDir` in `settings.json` to pin one, or `TEMPLLM_AGY` to point at another executable.
+- *(Alternative backend, Settings > General)* **[Ollama](https://ollama.com)** running locally (default: `http://localhost:11434`). You can override the selected model via the `SNIPPET_OLLAMA_MODEL` environment variable.
 - *(Optional)* **You.com API key** for keyed REST search (`https://ydc-index.io/v1/search`), stored securely in Windows Credential Manager. Without a key, TempLLM uses the free You.com MCP endpoint (`https://api.you.com/mcp?profile=free`).
 
 ### Build Tools

@@ -20,6 +20,7 @@ inline constexpr std::uint32_t kMinOcrNumPredict = 256;
 inline constexpr std::uint32_t kMaxOcrNumPredict = 8192;
 inline constexpr std::uint32_t kMinOcrNumCtx = 4096;
 inline constexpr std::uint32_t kMaxOcrNumCtx = 32768;
+inline constexpr std::string_view kDefaultAntigravityModel = "gemini-helium-medium";
 inline constexpr std::string_view kModelOverrideEnv = "SNIPPET_OLLAMA_MODEL";
 
 // Platform-independent modifier flags (aligned with Win32 MOD_* bits).
@@ -56,9 +57,13 @@ struct ShortcutConfig {
 };
 
 enum class OcrEngine { Windows, Ollama };
+enum class Backend { Antigravity, Ollama };
 enum class ModelSource { Settings, Environment, None };
 
 struct AppConfig {
+  Backend backend = Backend::Antigravity;
+  std::string antigravity_model = std::string(kDefaultAntigravityModel);
+  std::string antigravity_dir; // empty: pick a signed-in account automatically
   std::string ollama_base_url = std::string(kDefaultOllamaBaseUrl);
   std::optional<std::string> model;
   OcrEngine ocr_engine = OcrEngine::Windows;

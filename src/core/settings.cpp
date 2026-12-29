@@ -176,6 +176,12 @@ Result<AppConfig> AppConfig::normalized() const {
     }
   }
 
+  copy.antigravity_model = std::string(utf8::trim_ascii(copy.antigravity_model));
+  if (copy.antigravity_model.empty()) {
+    copy.antigravity_model = std::string(kDefaultAntigravityModel);
+  }
+  copy.antigravity_dir = std::string(utf8::trim_ascii(copy.antigravity_dir));
+
   copy.ocr_model = std::string(utf8::trim_ascii(copy.ocr_model));
   if (copy.ocr_model.empty()) {
     return Result<AppConfig>::err("Choose an OCR model before using Ollama OCR.");
@@ -210,6 +216,12 @@ SettingsSnapshot make_settings_snapshot(const AppConfig& config,
   SettingsSnapshot snap;
   snap.config = config;
   snap.has_search_api_key = has_search_api_key;
+
+  if (config.backend == Backend::Antigravity) {
+    snap.effective_model = config.antigravity_model;
+    snap.model_source = ModelSource::Settings;
+    return snap;
+  }
 
   if (env_model_override.has_value()) {
     const std::string_view trimmed = utf8::trim_ascii(*env_model_override);
@@ -297,6 +309,9 @@ void from_json(const nlohmann::json& j, ShortcutConfig& s) {
 
 void to_json(nlohmann::json& j, const AppConfig& c) {
   j = nlohmann::json{
+      {"backend", c.backend == Backend::Ollama ? "ollama" : "antigravity"},
+      {"antigravityModel", c.antigravity_model},
+      {"antigravityDir", c.antigravity_dir},
       {"ollamaBaseUrl", c.ollama_base_url},
       {"model", c.model.has_value() ? nlohmann::json(*c.model) : nlohmann::json(nullptr)},
       {"ocrEngine", to_string(c.ocr_engine)},
@@ -317,6 +332,16 @@ void from_json(const nlohmann::json& j, AppConfig& c) {
   c = AppConfig{};
   if (!j.is_object())
     return;
+  if (j.contains("backend") && j.at("backend").is_string()) {
+    c.backend =
+        (j.at("backend").get<std::string>() == "ollama") ? Backend::Ollama : Backend::Antigravity;
+  }
+  if (j.contains("antigravityModel") && j.at("antigravityModel").is_string()) {
+    c.antigravity_model = j.at("antigravityModel").get<std::string>();
+  }
+  if (j.contains("antigravityDir") && j.at("antigravityDir").is_string()) {
+    c.antigravity_dir = j.at("antigravityDir").get<std::string>();
+  }
   if (j.contains("ollamaBaseUrl") && j.at("ollamaBaseUrl").is_string()) {
     c.ollama_base_url = j.at("ollamaBaseUrl").get<std::string>();
   }

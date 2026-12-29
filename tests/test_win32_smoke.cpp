@@ -170,6 +170,7 @@ TEST_CASE("win32 settings store round-trips atomically in temp dir") {
   auto& store = store_res.value();
 
   snippet::core::AppConfig cfg;
+  cfg.backend = snippet::core::Backend::Ollama;
   cfg.ollama_base_url = "http://localhost:11434/";
   cfg.model = "qwen2.5:7b";
   cfg.thinking = true;
