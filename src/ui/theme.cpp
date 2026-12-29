@@ -10,6 +10,9 @@
 #ifndef DWMWA_WINDOW_CORNER_PREFERENCE
 #define DWMWA_WINDOW_CORNER_PREFERENCE 33
 #endif
+#ifndef DWMWA_BORDER_COLOR
+#define DWMWA_BORDER_COLOR 34
+#endif
 
 namespace snippet::ui {
 namespace {
@@ -67,18 +70,23 @@ ResolvedTheme::~ResolvedTheme() {
 }
 
 ResolvedTheme::ResolvedTheme(ResolvedTheme&& other) noexcept
-    : is_dark(other.is_dark), background(other.background), surface(other.surface),
-      border(other.border), foreground(other.foreground), muted_text(other.muted_text),
-      accent(other.accent), accent_text(other.accent_text), code_bg(other.code_bg),
+    : is_dark(other.is_dark), scale_factor(other.scale_factor), background(other.background),
+      surface(other.surface), composer_bg(other.composer_bg), border(other.border),
+      border_focus(other.border_focus), foreground(other.foreground), muted_text(other.muted_text),
+      accent(other.accent), accent_text(other.accent_text), link(other.link),
+      code_bg(other.code_bg), code_border(other.code_border), code_block_bg(other.code_block_bg),
+      button_bg(other.button_bg), button_hover(other.button_hover),
+      selection_bg(other.selection_bg), scrollbar_thumb(other.scrollbar_thumb),
       error_text(other.error_text), ui_font_name(std::move(other.ui_font_name)),
       response_font_name(std::move(other.response_font_name)),
       code_font_name(std::move(other.code_font_name)), ui_font_px(other.ui_font_px),
       response_font_px(other.response_font_px), code_font_px(other.code_font_px),
-      bg_brush(other.bg_brush), surface_brush(other.surface_brush), code_brush(other.code_brush),
-      ui_font(other.ui_font), ui_bold_font(other.ui_bold_font), title_font(other.title_font),
-      code_font(other.code_font) {
+      bg_brush(other.bg_brush), surface_brush(other.surface_brush),
+      composer_brush(other.composer_brush), code_brush(other.code_brush), ui_font(other.ui_font),
+      ui_bold_font(other.ui_bold_font), title_font(other.title_font), code_font(other.code_font) {
   other.bg_brush = nullptr;
   other.surface_brush = nullptr;
+  other.composer_brush = nullptr;
   other.code_brush = nullptr;
   other.ui_font = nullptr;
   other.ui_bold_font = nullptr;
@@ -91,14 +99,24 @@ ResolvedTheme& ResolvedTheme::operator=(ResolvedTheme&& other) noexcept {
     return *this;
   release_gdi();
   is_dark = other.is_dark;
+  scale_factor = other.scale_factor;
   background = other.background;
   surface = other.surface;
+  composer_bg = other.composer_bg;
   border = other.border;
+  border_focus = other.border_focus;
   foreground = other.foreground;
   muted_text = other.muted_text;
   accent = other.accent;
   accent_text = other.accent_text;
+  link = other.link;
   code_bg = other.code_bg;
+  code_border = other.code_border;
+  code_block_bg = other.code_block_bg;
+  button_bg = other.button_bg;
+  button_hover = other.button_hover;
+  selection_bg = other.selection_bg;
+  scrollbar_thumb = other.scrollbar_thumb;
   error_text = other.error_text;
   ui_font_name = std::move(other.ui_font_name);
   response_font_name = std::move(other.response_font_name);
@@ -108,6 +126,7 @@ ResolvedTheme& ResolvedTheme::operator=(ResolvedTheme&& other) noexcept {
   code_font_px = other.code_font_px;
   bg_brush = other.bg_brush;
   surface_brush = other.surface_brush;
+  composer_brush = other.composer_brush;
   code_brush = other.code_brush;
   ui_font = other.ui_font;
   ui_bold_font = other.ui_bold_font;
@@ -115,6 +134,7 @@ ResolvedTheme& ResolvedTheme::operator=(ResolvedTheme&& other) noexcept {
   code_font = other.code_font;
   other.bg_brush = nullptr;
   other.surface_brush = nullptr;
+  other.composer_brush = nullptr;
   other.code_brush = nullptr;
   other.ui_font = nullptr;
   other.ui_bold_font = nullptr;
@@ -128,6 +148,8 @@ void ResolvedTheme::release_gdi() {
     DeleteObject(bg_brush);
   if (surface_brush)
     DeleteObject(surface_brush);
+  if (composer_brush)
+    DeleteObject(composer_brush);
   if (code_brush)
     DeleteObject(code_brush);
   if (ui_font)
@@ -140,6 +162,7 @@ void ResolvedTheme::release_gdi() {
     DeleteObject(code_font);
   bg_brush = nullptr;
   surface_brush = nullptr;
+  composer_brush = nullptr;
   code_brush = nullptr;
   ui_font = nullptr;
   ui_bold_font = nullptr;
@@ -186,6 +209,7 @@ COLORREF parse_hex_colorref(const std::string& hex, COLORREF fallback) {
 
 ResolvedTheme resolve_theme(const core::Appearance& appearance, double scale_factor) {
   ResolvedTheme t;
+  t.scale_factor = scale_factor;
   if (appearance.mode == core::ColorMode::Light) {
     t.is_dark = false;
   } else if (appearance.mode == core::ColorMode::Dark) {
@@ -199,15 +223,24 @@ ResolvedTheme resolve_theme(const core::Appearance& appearance, double scale_fac
 
   if (t.is_dark) {
     t.background = appearance.dark_background.has_value()
-                       ? parse_hex_colorref(*appearance.dark_background, RGB(24, 24, 27))
-                       : RGB(24, 24, 27);
+                       ? parse_hex_colorref(*appearance.dark_background, RGB(20, 20, 22))
+                       : RGB(20, 20, 22);
     t.foreground = appearance.dark_foreground.has_value()
-                       ? parse_hex_colorref(*appearance.dark_foreground, RGB(244, 244, 245))
-                       : RGB(244, 244, 245);
-    t.surface = RGB(36, 36, 42);
-    t.border = RGB(63, 63, 72);
-    t.muted_text = RGB(161, 161, 170);
-    t.code_bg = RGB(16, 16, 20);
+                       ? parse_hex_colorref(*appearance.dark_foreground, RGB(238, 238, 242))
+                       : RGB(238, 238, 242);
+    t.surface = t.background;
+    t.composer_bg = RGB(30, 30, 35);
+    t.border = RGB(45, 45, 52);
+    t.border_focus = RGB(82, 82, 96);
+    t.muted_text = RGB(148, 148, 160);
+    t.link = RGB(96, 165, 250);
+    t.code_bg = RGB(40, 40, 46);
+    t.code_border = RGB(56, 56, 64);
+    t.code_block_bg = RGB(27, 27, 32);
+    t.button_bg = RGB(46, 46, 54);
+    t.button_hover = RGB(62, 62, 72);
+    t.selection_bg = RGB(62, 92, 152);
+    t.scrollbar_thumb = RGB(74, 74, 86);
     t.error_text = RGB(248, 113, 113);
   } else {
     t.background = appearance.light_background.has_value()
@@ -216,10 +249,19 @@ ResolvedTheme resolve_theme(const core::Appearance& appearance, double scale_fac
     t.foreground = appearance.light_foreground.has_value()
                        ? parse_hex_colorref(*appearance.light_foreground, RGB(24, 24, 27))
                        : RGB(24, 24, 27);
-    t.surface = RGB(238, 238, 244);
-    t.border = RGB(212, 212, 222);
-    t.muted_text = RGB(100, 100, 112);
-    t.code_bg = RGB(232, 232, 240);
+    t.surface = t.background;
+    t.composer_bg = RGB(242, 242, 247);
+    t.border = RGB(220, 220, 228);
+    t.border_focus = t.accent;
+    t.muted_text = RGB(104, 104, 118);
+    t.link = RGB(37, 99, 235);
+    t.code_bg = RGB(236, 236, 243);
+    t.code_border = RGB(214, 214, 224);
+    t.code_block_bg = RGB(244, 244, 249);
+    t.button_bg = RGB(228, 228, 236);
+    t.button_hover = RGB(214, 214, 224);
+    t.selection_bg = RGB(191, 219, 254);
+    t.scrollbar_thumb = RGB(184, 184, 196);
     t.error_text = RGB(185, 28, 28);
   }
 
@@ -232,16 +274,17 @@ ResolvedTheme resolve_theme(const core::Appearance& appearance, double scale_fac
 
   t.bg_brush = CreateSolidBrush(t.background);
   t.surface_brush = CreateSolidBrush(t.surface);
+  t.composer_brush = CreateSolidBrush(t.composer_bg);
   t.code_brush = CreateSolidBrush(t.code_bg);
 
   t.ui_font = create_scaled_font(t.ui_font_name, t.ui_font_px, FW_NORMAL, scale_factor);
   t.ui_bold_font = create_scaled_font(t.ui_font_name, t.ui_font_px, FW_SEMIBOLD, scale_factor);
-  t.title_font = create_scaled_font(t.ui_font_name, t.ui_font_px + 2, FW_BOLD, scale_factor);
+  t.title_font = create_scaled_font(t.ui_font_name, t.ui_font_px + 3, FW_BOLD, scale_factor);
   t.code_font = create_scaled_font(t.code_font_name, t.code_font_px, FW_NORMAL, scale_factor);
   return t;
 }
 
-void apply_window_dwm_style(HWND hwnd, bool is_dark, bool rounded) {
+void apply_window_dwm_style(HWND hwnd, bool is_dark, bool rounded, COLORREF border_color) {
   if (!hwnd)
     return;
   const BOOL dark_flag = is_dark ? TRUE : FALSE;
@@ -249,6 +292,9 @@ void apply_window_dwm_style(HWND hwnd, bool is_dark, bool rounded) {
   if (rounded) {
     const int corner = 2; // DWMWCP_ROUND
     DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
+  }
+  if (border_color != CLR_INVALID) {
+    DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border_color, sizeof(border_color));
   }
 }
 

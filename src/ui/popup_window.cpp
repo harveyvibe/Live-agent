@@ -5,6 +5,7 @@
 #include "core/markdown.hpp"
 #include "core/popup_position.hpp"
 #include "core/research.hpp"
+#include "core/text_edit.hpp"
 #include "core/utf8.hpp"
 #include "core/webpage.hpp"
 
@@ -15,13 +16,20 @@
 #include "win32/win_utils.hpp"
 #include "win32/winhttp_client.hpp"
 
+// clang-format off
+#include <objidl.h>
+#include <gdiplus.h>
+// clang-format on
+
 #include <algorithm>
+#include <cmath>
 #include <commctrl.h>
 #include <commdlg.h>
 #include <filesystem>
 #include <fstream>
 #include <shellapi.h>
 #include <sstream>
+#include <windowsx.h>
 
 namespace snippet::ui {
 namespace {
@@ -36,12 +44,8 @@ enum PopupMsg : UINT {
 };
 
 enum CtrlId : int {
-  kIdClearImg = 105,
   kIdResponse = 110,
-  kIdSources = 111,
-  kIdPlus = 115,
   kIdPrompt = 116,
-  kIdSend = 117,
 };
 
 enum PlusMenuId : UINT {
@@ -66,19 +70,81 @@ struct StatusPayload {
   bool has_sources = false;
 };
 
-std::string get_edit_utf8(HWND hwnd) {
+Gdiplus::Color to_gp(COLORREF c, BYTE alpha = 255) {
+  return Gdiplus::Color(alpha, GetRValue(c), GetGValue(c), GetBValue(c));
+}
+
+void add_rounded_rect(Gdiplus::GraphicsPath& path, float x, float y, float w, float h, float r) {
+  const float rr = std::max(0.0f, std::min(r, std::min(w, h) * 0.5f));
+  const float d = rr * 2.0f;
+  if (rr <= 0.5f) {
+    path.AddRectangle(Gdiplus::RectF(x, y, w, h));
+    return;
+  }
+  path.AddArc(x, y, d, d, 180.0f, 90.0f);
+  path.AddArc(x + w - d, y, d, d, 270.0f, 90.0f);
+  path.AddArc(x + w - d, y + h - d, d, d, 0.0f, 90.0f);
+  path.AddArc(x, y + h - d, d, d, 90.0f, 90.0f);
+  path.CloseFigure();
+}
+
+void fill_rounded_rect(Gdiplus::Graphics& g, const RECT& rc, float r, COLORREF fill,
+                       COLORREF stroke = CLR_INVALID, float stroke_w = 1.0f) {
+  const float x = static_cast<float>(rc.left);
+  const float y = static_cast<float>(rc.top);
+  const float w = static_cast<float>(rc.right - rc.left);
+  const float h = static_cast<float>(rc.bottom - rc.top);
+  if (w <= 0.0f || h <= 0.0f)
+    return;
+  Gdiplus::GraphicsPath path;
+  add_rounded_rect(path, x, y, w, h, r);
+  if (fill != CLR_INVALID) {
+    Gdiplus::SolidBrush brush(to_gp(fill));
+    g.FillPath(&brush, &path);
+  }
+  if (stroke != CLR_INVALID) {
+    Gdiplus::Pen pen(to_gp(stroke), stroke_w);
+    g.DrawPath(&pen, &path);
+  }
+}
+
+bool pt_in_rect(const RECT& rc, int x, int y) {
+  return rc.right > rc.left && rc.bottom > rc.top && x >= rc.left && x < rc.right && y >= rc.top &&
+         y < rc.bottom;
+}
+
+std::wstring get_edit_wide(HWND hwnd) {
   const int len = GetWindowTextLengthW(hwnd);
   if (len <= 0)
     return {};
   std::wstring buf(static_cast<std::size_t>(len) + 1, L'\0');
   GetWindowTextW(hwnd, buf.data(), len + 1);
   buf.resize(static_cast<std::size_t>(len));
-  return win32::wide_to_utf8(buf);
+  return buf;
+}
+
+std::string get_edit_utf8(HWND hwnd) {
+  return win32::wide_to_utf8(get_edit_wide(hwnd));
 }
 
 void set_ctrl_utf8(HWND hwnd, std::string_view utf8) {
   if (hwnd) {
     SetWindowTextW(hwnd, win32::utf8_to_wide(utf8).c_str());
+  }
+}
+
+void perform_ctrl_backspace(HWND edit_hwnd) {
+  DWORD sel_start = 0;
+  DWORD sel_end = 0;
+  SendMessageW(edit_hwnd, EM_GETSEL, reinterpret_cast<WPARAM>(&sel_start),
+               reinterpret_cast<LPARAM>(&sel_end));
+  const std::wstring wtext = get_edit_wide(edit_hwnd);
+  const std::u16string_view u16(reinterpret_cast<const char16_t*>(wtext.data()), wtext.size());
+  const core::DeleteRange range = core::compute_ctrl_backspace_range(u16, sel_start, sel_end);
+  if (range.start < range.end) {
+    SendMessageW(edit_hwnd, EM_SETSEL, static_cast<WPARAM>(range.start),
+                 static_cast<LPARAM>(range.end));
+    SendMessageW(edit_hwnd, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(L""));
   }
 }
 
@@ -112,9 +178,10 @@ bool PopupWindow::create(HICON app_icon) {
   scale_factor_ = win32::monitor_scale_factor(nullptr);
   theme_ = resolve_theme(settings_.config.appearance, scale_factor_);
 
-  const int width = static_cast<int>(settings_.config.appearance.window_width * scale_factor_);
-  const int height = static_cast<int>(
-      std::min<int>(470, settings_.config.appearance.chat_max_height) * scale_factor_);
+  const int width = static_cast<int>(
+      std::llround(std::max<int>(540, settings_.config.appearance.window_width) * scale_factor_));
+  const int height = static_cast<int>(std::llround(
+      std::min<int>(520, settings_.config.appearance.chat_max_height) * scale_factor_));
 
   hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, kPopupClass, L"TempLLM",
                           WS_POPUP | WS_THICKFRAME | WS_CLIPCHILDREN, 100, 100, width, height,
@@ -126,8 +193,9 @@ bool PopupWindow::create(HICON app_icon) {
     SendMessageW(hwnd_, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(app_icon_));
   }
   apply_opacity();
-  apply_window_dwm_style(hwnd_, theme_.is_dark, true);
+  apply_window_dwm_style(hwnd_, theme_.is_dark, true, theme_.border);
   create_controls();
+  update_assistant_label();
   layout_controls();
   update_context_banner();
   update_action_buttons();
@@ -154,32 +222,23 @@ void PopupWindow::apply_settings(const core::SettingsSnapshot& snapshot) {
     return;
   scale_factor_ = win32::window_scale_factor(hwnd_);
   theme_ = resolve_theme(settings_.config.appearance, scale_factor_);
-  apply_window_dwm_style(hwnd_, theme_.is_dark, true);
+  apply_window_dwm_style(hwnd_, theme_.is_dark, true, theme_.border);
 
-  const std::string model_txt =
-      settings_.effective_model.has_value() ? *settings_.effective_model : "No model";
-  set_ctrl_utf8(model_label_, model_txt);
   apply_opacity();
+  update_assistant_label();
   response_view_.apply_theme(theme_);
-
-  const HFONT ui = theme_.ui_font;
-  const HFONT bold = theme_.ui_bold_font;
-  SendMessageW(title_label_, WM_SETFONT, reinterpret_cast<WPARAM>(theme_.title_font), TRUE);
-  SendMessageW(model_label_, WM_SETFONT, reinterpret_cast<WPARAM>(ui), TRUE);
-  for (HWND h : {context_label_, btn_clear_img_, status_label_, btn_sources_, btn_plus_,
-                 prompt_edit_, btn_send_}) {
-    if (h) {
-      SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>((h == btn_send_) ? bold : ui), TRUE);
-    }
+  if (prompt_edit_) {
+    SendMessageW(prompt_edit_, WM_SETFONT, reinterpret_cast<WPARAM>(theme_.ui_font), TRUE);
   }
 
   RECT rc{};
   GetWindowRect(hwnd_, &rc);
-  const int new_w = static_cast<int>(settings_.config.appearance.window_width * scale_factor_);
+  const int new_w = static_cast<int>(
+      std::llround(std::max<int>(460, settings_.config.appearance.window_width) * scale_factor_));
   SetWindowPos(hwnd_, nullptr, rc.left, rc.top, new_w, rc.bottom - rc.top,
                SWP_NOZORDER | SWP_NOACTIVATE);
   layout_controls();
-  InvalidateRect(hwnd_, nullptr, TRUE);
+  InvalidateRect(hwnd_, nullptr, FALSE);
   restart_backend();
 }
 
@@ -206,51 +265,16 @@ void PopupWindow::restart_backend() {
 
 void PopupWindow::create_controls() {
   HINSTANCE inst = GetModuleHandleW(nullptr);
-  auto btn = [&](const wchar_t* label, int id, DWORD extra = 0) {
-    HWND h = CreateWindowExW(
-        0, L"BUTTON", label, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON | extra, 0, 0, 10,
-        10, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), inst, nullptr);
-    SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(theme_.ui_font), TRUE);
-    return h;
-  };
-
-  title_label_ = CreateWindowExW(0, L"STATIC", L"TempLLM", WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE,
-                                 0, 0, 10, 10, hwnd_, nullptr, inst, nullptr);
-  SendMessageW(title_label_, WM_SETFONT, reinterpret_cast<WPARAM>(theme_.title_font), TRUE);
-
-  const std::string model_txt =
-      settings_.effective_model.has_value() ? *settings_.effective_model : "No model";
-  model_label_ = CreateWindowExW(0, L"STATIC", win32::utf8_to_wide(model_txt).c_str(),
-                                 WS_CHILD | WS_VISIBLE | SS_CENTERIMAGE | SS_ENDELLIPSIS, 0, 0, 10,
-                                 10, hwnd_, nullptr, inst, nullptr);
-  SendMessageW(model_label_, WM_SETFONT, reinterpret_cast<WPARAM>(theme_.ui_font), TRUE);
-
-  context_label_ = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_ENDELLIPSIS, 0, 0,
-                                   10, 10, hwnd_, nullptr, inst, nullptr);
-  SendMessageW(context_label_, WM_SETFONT, reinterpret_cast<WPARAM>(theme_.ui_font), TRUE);
-  btn_clear_img_ = btn(L"× img", kIdClearImg);
 
   response_view_.create(hwnd_, kIdResponse, 0, 0, 100, 100);
   response_view_.apply_theme(theme_);
-  SetWindowSubclass(response_view_.hwnd(), escape_subclass_proc, 2,
-                    reinterpret_cast<DWORD_PTR>(this));
 
-  status_label_ = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_ENDELLIPSIS, 0, 0,
-                                  10, 10, hwnd_, nullptr, inst, nullptr);
-  SendMessageW(status_label_, WM_SETFONT, reinterpret_cast<WPARAM>(theme_.ui_font), TRUE);
-
-  btn_sources_ = btn(L"Sources (0)", kIdSources);
-  btn_plus_ = btn(L"+", kIdPlus);
   prompt_edit_ = CreateWindowExW(
-      WS_EX_CLIENTEDGE, L"EDIT", L"",
-      WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL |
-          WS_VSCROLL,
-      0, 0, 10, 10, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdPrompt)), inst, nullptr);
+      0, L"EDIT", L"",
+      WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL, 0, 0, 10,
+      10, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdPrompt)), inst, nullptr);
   SendMessageW(prompt_edit_, WM_SETFONT, reinterpret_cast<WPARAM>(theme_.ui_font), TRUE);
   SetWindowSubclass(prompt_edit_, input_subclass_proc, 1, reinterpret_cast<DWORD_PTR>(this));
-
-  btn_send_ = btn(L"Send", kIdSend, BS_DEFPUSHBUTTON);
-  SendMessageW(btn_send_, WM_SETFONT, reinterpret_cast<WPARAM>(theme_.ui_bold_font), TRUE);
 }
 
 void PopupWindow::layout_controls() {
@@ -260,65 +284,356 @@ void PopupWindow::layout_controls() {
   GetClientRect(hwnd_, &rc);
   const int W = rc.right - rc.left;
   const int H = rc.bottom - rc.top;
-  const int pad = static_cast<int>(10 * scale_factor_);
-  const int gap = static_cast<int>(6 * scale_factor_);
+  const double s = scale_factor_;
+  const int pad_x = static_cast<int>(std::llround(18 * s));
 
-  int y = pad;
+  // Header row (painted in WM_PAINT)
+  header_height_ = static_cast<int>(std::llround(48 * s));
+  const int close_sz = static_cast<int>(std::llround(26 * s));
+  close_btn_rc_ = RECT{W - pad_x - close_sz, (header_height_ - close_sz) / 2, W - pad_x,
+                       (header_height_ + close_sz) / 2};
 
-  // Header row: name and model only.
-  const int hdr_h = static_cast<int>(26 * scale_factor_);
-  const int title_w = static_cast<int>(80 * scale_factor_);
-  MoveWindow(title_label_, pad, y, title_w, hdr_h, TRUE);
-  MoveWindow(model_label_, pad + title_w + gap, y, std::max(40, W - pad * 2 - title_w - gap), hdr_h,
-             TRUE);
-  y += hdr_h + gap;
+  // Measure title & model pill for accurate hover/click hit rects
+  int title_w = static_cast<int>(std::llround(74 * s));
+  int model_w = static_cast<int>(std::llround(160 * s));
+  if (HDC hdc = GetDC(hwnd_)) {
+    HGDIOBJ old = SelectObject(hdc, theme_.title_font);
+    SIZE tsz{};
+    GetTextExtentPoint32W(hdc, L"TempLLM", 7, &tsz);
+    title_w = tsz.cx;
 
-  // Context row, only while something is attached.
-  const bool has_context = !context_text_.empty();
-  ShowWindow(context_label_, has_context ? SW_SHOW : SW_HIDE);
-  const int ctx_h = static_cast<int>(22 * scale_factor_);
-  const int clear_img_w = pending_image_.has_value() ? static_cast<int>(52 * scale_factor_) : 0;
-  if (has_context) {
-    MoveWindow(context_label_, pad, y,
-               std::max(60, W - pad * 2 - (clear_img_w > 0 ? clear_img_w + gap : 0)), ctx_h, TRUE);
+    SelectObject(hdc, theme_.ui_font);
+    const std::string model_txt =
+        settings_.effective_model.has_value() ? *settings_.effective_model : "No model";
+    const std::wstring wmodel = win32::utf8_to_wide(model_txt + " \xE2\x96\xBE");
+    SIZE msz{};
+    GetTextExtentPoint32W(hdc, wmodel.c_str(), static_cast<int>(wmodel.size()), &msz);
+    model_w = msz.cx;
+    SelectObject(hdc, old);
+    ReleaseDC(hwnd_, hdc);
   }
-  if (clear_img_w > 0) {
-    MoveWindow(btn_clear_img_, W - pad - clear_img_w, y, clear_img_w, ctx_h, TRUE);
-    ShowWindow(btn_clear_img_, SW_SHOW);
-  } else {
-    ShowWindow(btn_clear_img_, SW_HIDE);
+
+  const int pill_h = static_cast<int>(std::llround(26 * s));
+  const int pill_x = pad_x + title_w + static_cast<int>(std::llround(12 * s));
+  const int max_model_x = close_btn_rc_.left - static_cast<int>(std::llround(10 * s));
+  const int pill_r =
+      std::min(max_model_x, pill_x + model_w + static_cast<int>(std::llround(16 * s)));
+  model_pill_rc_ = RECT{pill_x, (header_height_ - pill_h) / 2, std::max(pill_x + 24, pill_r),
+                        (header_height_ + pill_h) / 2};
+
+  int y = header_height_;
+
+  // Optional context chip row
+  context_row_rc_ = RECT{};
+  clear_img_rc_ = RECT{};
+  if (!context_text_.empty()) {
+    const int ctx_top = y + static_cast<int>(std::llround(8 * s));
+    const int ctx_h = static_cast<int>(std::llround(26 * s));
+    context_row_rc_ = RECT{pad_x, ctx_top, W - pad_x, ctx_top + ctx_h};
+    if (pending_image_.has_value()) {
+      const int clr_w = static_cast<int>(std::llround(58 * s));
+      clear_img_rc_ = RECT{W - pad_x - clr_w, ctx_top, W - pad_x, ctx_top + ctx_h};
+      context_row_rc_.right = clear_img_rc_.left - static_cast<int>(std::llround(6 * s));
+    }
+    y = ctx_top + ctx_h + static_cast<int>(std::llround(4 * s));
   }
-  if (has_context)
-    y += ctx_h + gap;
 
-  // Chat, then a status row that exists only while there is something to say.
-  const int comp_h = static_cast<int>(56 * scale_factor_);
-  const int bar_h = static_cast<int>(26 * scale_factor_);
-  const int src_w = last_sources_.empty() ? 0 : static_cast<int>(82 * scale_factor_);
-  const bool has_status = src_w > 0 || GetWindowTextLengthW(status_label_) > 0;
-  const int bottom_reserved = pad + comp_h + gap + (has_status ? bar_h + gap : 0);
-  const int resp_h = std::max(80, H - y - bottom_reserved);
+  // Bottom composer pill geometry (auto-grows for multiline up to 4 lines)
+  const int bottom_pad = static_cast<int>(std::llround(14 * s));
+  const int comp_pad_x = static_cast<int>(std::llround(16 * s));
+  int line_count = 1;
+  if (prompt_edit_) {
+    line_count =
+        std::clamp(static_cast<int>(SendMessageW(prompt_edit_, EM_GETLINECOUNT, 0, 0)), 1, 4);
+  }
+  last_composer_lines_ = line_count;
+  const int line_h = static_cast<int>(std::llround((theme_.ui_font_px + 6) * s));
+  const int min_pill_h = static_cast<int>(std::llround(46 * s));
+  const int comp_h =
+      std::max(min_pill_h, line_count * line_h + static_cast<int>(std::llround(22 * s)));
+  const int comp_top = H - bottom_pad - comp_h;
+  composer_pill_rc_ = RECT{comp_pad_x, comp_top, W - comp_pad_x, comp_top + comp_h};
 
-  response_view_.move(pad, y, W - pad * 2, resp_h);
-  y += resp_h + gap;
+  const int icon_sz = static_cast<int>(std::llround(30 * s));
+  const int inner_pad = static_cast<int>(std::llround(9 * s));
+  const int icon_y = comp_top + (comp_h - icon_sz) / 2;
+  plus_btn_rc_ = RECT{composer_pill_rc_.left + inner_pad, icon_y,
+                      composer_pill_rc_.left + inner_pad + icon_sz, icon_y + icon_sz};
+  send_btn_rc_ = RECT{composer_pill_rc_.right - inner_pad - icon_sz, icon_y,
+                      composer_pill_rc_.right - inner_pad, icon_y + icon_sz};
 
-  ShowWindow(status_label_, has_status ? SW_SHOW : SW_HIDE);
-  ShowWindow(btn_sources_, src_w > 0 ? SW_SHOW : SW_HIDE);
+  // Position borderless EDIT seamlessly inside the composer pill
+  if (prompt_edit_) {
+    const int edit_x = plus_btn_rc_.right + static_cast<int>(std::llround(6 * s));
+    const int edit_w = std::max<int>(40, static_cast<int>(send_btn_rc_.left) -
+                                             static_cast<int>(std::llround(8 * s)) - edit_x);
+    const int edit_h = std::min(comp_h - static_cast<int>(std::llround(16 * s)),
+                                std::max(line_h, line_count * line_h + 2));
+    const int edit_y = comp_top + (comp_h - edit_h) / 2;
+    MoveWindow(prompt_edit_, edit_x, edit_y, edit_w, edit_h, TRUE);
+  }
+
+  // Optional status / sources row right above composer pill
+  status_row_rc_ = RECT{};
+  sources_btn_rc_ = RECT{};
+  int resp_bottom = comp_top - static_cast<int>(std::llround(10 * s));
+  const bool has_status = !status_text_.empty() || !last_sources_.empty();
   if (has_status) {
-    if (src_w > 0)
-      MoveWindow(btn_sources_, W - pad - src_w, y, src_w, bar_h, TRUE);
-    MoveWindow(status_label_, pad, y + 3, std::max(40, W - pad * 2 - (src_w > 0 ? src_w + gap : 0)),
-               bar_h, TRUE);
-    y += bar_h + gap;
+    const int bar_h = static_cast<int>(std::llround(26 * s));
+    const int bar_top = comp_top - static_cast<int>(std::llround(8 * s)) - bar_h;
+    status_row_rc_ = RECT{pad_x, bar_top, W - pad_x, bar_top + bar_h};
+    if (!last_sources_.empty()) {
+      const int src_w = static_cast<int>(std::llround(88 * s));
+      sources_btn_rc_ = RECT{W - pad_x - src_w, bar_top, W - pad_x, bar_top + bar_h};
+      status_row_rc_.right = sources_btn_rc_.left - static_cast<int>(std::llround(8 * s));
+    }
+    resp_bottom = bar_top - static_cast<int>(std::llround(4 * s));
   }
 
-  // Composer row
-  const int plus_w = static_cast<int>(32 * scale_factor_);
-  const int send_w = static_cast<int>(64 * scale_factor_);
-  MoveWindow(btn_plus_, pad, y, plus_w, comp_h, TRUE);
-  MoveWindow(btn_send_, W - pad - send_w, y, send_w, comp_h, TRUE);
-  MoveWindow(prompt_edit_, pad + plus_w + gap, y,
-             std::max(80, W - pad * 2 - plus_w - send_w - gap * 2), comp_h, TRUE);
+  const int resp_h = std::max(60, resp_bottom - y);
+  response_view_.move(0, y, W, resp_h);
+  InvalidateRect(hwnd_, nullptr, FALSE);
+}
+
+void PopupWindow::paint_chrome(HDC hdc, const RECT& client) {
+  const int W = client.right - client.left;
+  const int H = client.bottom - client.top;
+  if (W <= 0 || H <= 0)
+    return;
+
+  HDC mem_dc = CreateCompatibleDC(hdc);
+  HBITMAP bmp = CreateCompatibleBitmap(hdc, W, H);
+  HGDIOBJ old_bmp = SelectObject(mem_dc, bmp);
+
+  FillRect(mem_dc, &client, theme_.bg_brush);
+
+  const double s = scale_factor_;
+  const int pad_x = static_cast<int>(std::llround(18 * s));
+
+  {
+    Gdiplus::Graphics g(mem_dc);
+    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+
+    // Subtle outer 1px border (fallback for Windows 10 where DWMWA_BORDER_COLOR is ignored)
+    {
+      Gdiplus::Pen border_pen(to_gp(theme_.border), 1.0f);
+      g.DrawRectangle(&border_pen, 0.5f, 0.5f, static_cast<float>(W - 1),
+                      static_cast<float>(H - 1));
+    }
+
+    // Header divider line
+    {
+      Gdiplus::Pen div_pen(to_gp(theme_.border), 1.0f);
+      const float dy = static_cast<float>(header_height_ - 1);
+      g.DrawLine(&div_pen, 0.0f, dy, static_cast<float>(W), dy);
+    }
+
+    // Model selector hover pill
+    if (hover_target_ == HoverTarget::Model) {
+      fill_rounded_rect(g, model_pill_rc_, static_cast<float>(6.0 * s), theme_.button_bg);
+    }
+
+    // Close button (×)
+    if (hover_target_ == HoverTarget::Close) {
+      fill_rounded_rect(g, close_btn_rc_, static_cast<float>(13.0 * s), theme_.button_bg);
+    }
+    {
+      const float cx = static_cast<float>(close_btn_rc_.left + close_btn_rc_.right) * 0.5f;
+      const float cy = static_cast<float>(close_btn_rc_.top + close_btn_rc_.bottom) * 0.5f;
+      const float r = static_cast<float>(4.2 * s);
+      Gdiplus::Pen xpen(
+          to_gp(hover_target_ == HoverTarget::Close ? theme_.foreground : theme_.muted_text),
+          static_cast<float>(1.5 * s));
+      xpen.SetStartCap(Gdiplus::LineCapRound);
+      xpen.SetEndCap(Gdiplus::LineCapRound);
+      g.DrawLine(&xpen, cx - r, cy - r, cx + r, cy + r);
+      g.DrawLine(&xpen, cx + r, cy - r, cx - r, cy + r);
+    }
+
+    // Context chip
+    if (context_row_rc_.right > context_row_rc_.left) {
+      fill_rounded_rect(g, context_row_rc_, static_cast<float>(7.0 * s), theme_.code_block_bg,
+                        theme_.border, 1.0f);
+    }
+    if (clear_img_rc_.right > clear_img_rc_.left) {
+      fill_rounded_rect(g, clear_img_rc_, static_cast<float>(7.0 * s),
+                        hover_target_ == HoverTarget::ClearImg ? theme_.button_hover
+                                                               : theme_.button_bg,
+                        theme_.border, 1.0f);
+    }
+
+    // Sources pill button
+    if (sources_btn_rc_.right > sources_btn_rc_.left) {
+      fill_rounded_rect(g, sources_btn_rc_, static_cast<float>(12.0 * s),
+                        hover_target_ == HoverTarget::Sources ? theme_.button_hover
+                                                              : theme_.code_block_bg,
+                        theme_.border, 1.0f);
+    }
+
+    // Bottom composer rounded pill container
+    const int pill_h = composer_pill_rc_.bottom - composer_pill_rc_.top;
+    const float pill_r = (pill_h <= static_cast<int>(std::llround(54 * s)))
+                             ? (static_cast<float>(pill_h) * 0.5f)
+                             : static_cast<float>(18.0 * s);
+    fill_rounded_rect(g, composer_pill_rc_, pill_r, theme_.composer_bg,
+                      prompt_focused_ ? theme_.border_focus : theme_.border, 1.0f);
+
+    // "+" button inside composer pill
+    if (hover_target_ == HoverTarget::Plus) {
+      fill_rounded_rect(g, plus_btn_rc_,
+                        static_cast<float>(plus_btn_rc_.right - plus_btn_rc_.left) * 0.5f,
+                        theme_.button_hover);
+    }
+    {
+      const float cx = static_cast<float>(plus_btn_rc_.left + plus_btn_rc_.right) * 0.5f;
+      const float cy = static_cast<float>(plus_btn_rc_.top + plus_btn_rc_.bottom) * 0.5f;
+      const float arm = static_cast<float>(5.5 * s);
+      Gdiplus::Pen ppen(
+          to_gp(hover_target_ == HoverTarget::Plus ? theme_.foreground : theme_.muted_text),
+          static_cast<float>(1.6 * s));
+      ppen.SetStartCap(Gdiplus::LineCapRound);
+      ppen.SetEndCap(Gdiplus::LineCapRound);
+      g.DrawLine(&ppen, cx - arm, cy, cx + arm, cy);
+      g.DrawLine(&ppen, cx, cy - arm, cx, cy + arm);
+    }
+
+    // Circular Send / Stop button inside composer pill
+    {
+      const bool active = generating_ || prompt_has_text_;
+      COLORREF circle_fill = theme_.button_bg;
+      COLORREF icon_col = theme_.muted_text;
+      if (generating_) {
+        circle_fill =
+            (hover_target_ == HoverTarget::Send) ? theme_.error_text : theme_.button_hover;
+        icon_col = theme_.foreground;
+      } else if (active) {
+        circle_fill = theme_.is_dark ? theme_.foreground : theme_.accent;
+        icon_col = theme_.is_dark ? theme_.background : theme_.accent_text;
+      } else if (hover_target_ == HoverTarget::Send) {
+        circle_fill = theme_.button_hover;
+        icon_col = theme_.foreground;
+      }
+
+      const float sr = static_cast<float>(send_btn_rc_.right - send_btn_rc_.left) * 0.5f;
+      fill_rounded_rect(g, send_btn_rc_, sr, circle_fill);
+
+      const float cx = static_cast<float>(send_btn_rc_.left + send_btn_rc_.right) * 0.5f;
+      const float cy = static_cast<float>(send_btn_rc_.top + send_btn_rc_.bottom) * 0.5f;
+      if (generating_) {
+        const float sq = static_cast<float>(4.5 * s);
+        RECT sq_rc{static_cast<int>(std::llround(cx - sq)), static_cast<int>(std::llround(cy - sq)),
+                   static_cast<int>(std::llround(cx + sq)),
+                   static_cast<int>(std::llround(cy + sq))};
+        fill_rounded_rect(g, sq_rc, static_cast<float>(2.0 * s), icon_col);
+      } else {
+        const float stem = static_cast<float>(5.2 * s);
+        const float head = static_cast<float>(4.0 * s);
+        Gdiplus::Pen apen(to_gp(icon_col), static_cast<float>(1.7 * s));
+        apen.SetStartCap(Gdiplus::LineCapRound);
+        apen.SetEndCap(Gdiplus::LineCapRound);
+        apen.SetLineJoin(Gdiplus::LineJoinRound);
+        g.DrawLine(&apen, cx, cy + stem, cx, cy - stem);
+        Gdiplus::PointF chevron[3] = {
+            {cx - head, cy - stem + head},
+            {cx, cy - stem},
+            {cx + head, cy - stem + head},
+        };
+        g.DrawLines(&apen, chevron, 3);
+      }
+    }
+  }
+
+  // Crisp ClearType text labels
+  SetBkMode(mem_dc, TRANSPARENT);
+
+  // Header title "TempLLM"
+  {
+    HGDIOBJ old = SelectObject(mem_dc, theme_.title_font);
+    SetTextColor(mem_dc, theme_.foreground);
+    RECT trc{pad_x, 0, model_pill_rc_.left - 4, header_height_};
+    DrawTextW(mem_dc, L"TempLLM", -1, &trc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(mem_dc, old);
+  }
+
+  // Header model selector "gemini-helium-medium ▾"
+  {
+    HGDIOBJ old = SelectObject(mem_dc, theme_.ui_font);
+    SetTextColor(mem_dc,
+                 hover_target_ == HoverTarget::Model ? theme_.foreground : theme_.muted_text);
+    const std::string model_txt =
+        settings_.effective_model.has_value() ? *settings_.effective_model : "No model";
+    const std::wstring wmodel = win32::utf8_to_wide(model_txt + " \xE2\x96\xBE");
+    RECT mrc = model_pill_rc_;
+    mrc.left += static_cast<int>(std::llround(8 * s));
+    mrc.right -= static_cast<int>(std::llround(6 * s));
+    DrawTextW(mem_dc, wmodel.c_str(), -1, &mrc,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    SelectObject(mem_dc, old);
+  }
+
+  // Context text & clear-img label
+  if (context_row_rc_.right > context_row_rc_.left) {
+    HGDIOBJ old = SelectObject(mem_dc, theme_.ui_font);
+    SetTextColor(mem_dc, theme_.muted_text);
+    RECT crc = context_row_rc_;
+    crc.left += static_cast<int>(std::llround(10 * s));
+    crc.right -= static_cast<int>(std::llround(8 * s));
+    const std::wstring wctx = win32::utf8_to_wide(context_text_);
+    DrawTextW(mem_dc, wctx.c_str(), -1, &crc,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    if (clear_img_rc_.right > clear_img_rc_.left) {
+      SetTextColor(mem_dc, theme_.foreground);
+      DrawTextW(mem_dc, L"\x00D7 img", -1, &clear_img_rc_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+    SelectObject(mem_dc, old);
+  }
+
+  // Status & Sources labels
+  if (status_row_rc_.right > status_row_rc_.left && !status_text_.empty()) {
+    HGDIOBJ old = SelectObject(mem_dc, theme_.ui_font);
+    SetTextColor(mem_dc, theme_.muted_text);
+    const std::wstring wst = win32::utf8_to_wide(status_text_);
+    DrawTextW(mem_dc, wst.c_str(), -1, &status_row_rc_,
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    SelectObject(mem_dc, old);
+  }
+  if (sources_btn_rc_.right > sources_btn_rc_.left && !last_sources_.empty()) {
+    HGDIOBJ old = SelectObject(mem_dc, theme_.ui_font);
+    SetTextColor(mem_dc, theme_.foreground);
+    const std::wstring wsrc =
+        win32::utf8_to_wide("Sources (" + std::to_string(last_sources_.size()) + ")");
+    DrawTextW(mem_dc, wsrc.c_str(), -1, &sources_btn_rc_, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(mem_dc, old);
+  }
+
+  BitBlt(hdc, 0, 0, W, H, mem_dc, 0, 0, SRCCOPY);
+  SelectObject(mem_dc, old_bmp);
+  DeleteObject(bmp);
+  DeleteDC(mem_dc);
+}
+
+PopupWindow::HoverTarget PopupWindow::hit_test_chrome(int x, int y) const {
+  if (pt_in_rect(model_pill_rc_, x, y))
+    return HoverTarget::Model;
+  if (pt_in_rect(close_btn_rc_, x, y))
+    return HoverTarget::Close;
+  if (pt_in_rect(clear_img_rc_, x, y))
+    return HoverTarget::ClearImg;
+  if (pt_in_rect(sources_btn_rc_, x, y))
+    return HoverTarget::Sources;
+  if (pt_in_rect(plus_btn_rc_, x, y))
+    return HoverTarget::Plus;
+  if (pt_in_rect(send_btn_rc_, x, y))
+    return HoverTarget::Send;
+  return HoverTarget::None;
+}
+
+void PopupWindow::update_assistant_label() {
+  if (settings_.config.backend == core::Backend::Antigravity) {
+    response_view_.set_assistant_label("Google Antigravity \xC2\xB7 Assistant");
+  } else {
+    response_view_.set_assistant_label("Ollama \xC2\xB7 Assistant");
+  }
 }
 
 void PopupWindow::update_context_banner() {
@@ -327,9 +642,9 @@ void PopupWindow::update_context_banner() {
     const std::size_t chars = core::utf8::codepoint_count(selection_->text);
     std::string s = "Text: " + std::to_string(chars) + " chars";
     if (selection_->editability == win32::Editability::Editable)
-      s.append(" • Editable");
+      s.append(" \xE2\x80\xA2 Editable");
     if (selection_->truncated)
-      s.append(" • Truncated");
+      s.append(" \xE2\x80\xA2 Truncated");
     parts.push_back(std::move(s));
   }
   if (pending_image_.has_value()) {
@@ -346,29 +661,22 @@ void PopupWindow::update_context_banner() {
       context_text_.append("  |  ");
     context_text_.append(parts[i]);
   }
-  set_ctrl_utf8(context_label_, context_text_);
   layout_controls();
 }
 
 void PopupWindow::set_status(std::string_view text) {
-  set_ctrl_utf8(status_label_, text);
+  status_text_.assign(text);
   layout_controls();
 }
 
 void PopupWindow::apply_opacity() {
-  const int percent = settings_.config.appearance.opacity;
+  const int percent = std::clamp<int>(settings_.config.appearance.opacity, 40, 100);
   SetLayeredWindowAttributes(hwnd_, 0, static_cast<BYTE>(percent * 255 / 100), LWA_ALPHA);
 }
 
 void PopupWindow::update_action_buttons() {
-  set_ctrl_utf8(btn_send_, generating_ ? "Stop" : "Send");
-  update_sources_button();
-}
-
-void PopupWindow::update_sources_button() {
-  if (!last_sources_.empty()) {
-    set_ctrl_utf8(btn_sources_, "Sources (" + std::to_string(last_sources_.size()) + ")");
-  }
+  if (hwnd_)
+    InvalidateRect(hwnd_, &composer_pill_rc_, FALSE);
 }
 
 void PopupWindow::position_near(const std::optional<core::SelectionBounds>& bounds,
@@ -399,8 +707,9 @@ void PopupWindow::start_new_conversation() {
   pending_image_.reset();
   pending_image_label_.clear();
   has_initial_turn_ = false;
+  prompt_has_text_ = false;
   response_view_.clear();
-  set_status("");
+  status_text_.clear();
   set_ctrl_utf8(prompt_edit_, "");
   update_context_banner();
   update_action_buttons();
@@ -555,8 +864,10 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
   generating_ = true;
   response_view_.set_plain_status("Preparing request...", theme_.muted_text, theme_);
   set_status("Working...");
-  if (!is_quick_action)
+  if (!is_quick_action) {
     set_ctrl_utf8(prompt_edit_, "");
+    prompt_has_text_ = false;
+  }
 
   // Consume pending image preview upon send (retained in turn snapshot on success).
   pending_image_.reset();
@@ -786,10 +1097,10 @@ void PopupWindow::show_plus_menu() {
   AppendMenuW(menu, MF_STRING, kPlusCaptureScreen, L"Capture screen");
   AppendMenuW(menu, MF_STRING, kPlusCaptureRegion, L"Capture region");
 
-  RECT rc{};
-  GetWindowRect(btn_plus_, &rc);
+  POINT pt{plus_btn_rc_.left, plus_btn_rc_.top};
+  ClientToScreen(hwnd_, &pt);
   const UINT cmd = static_cast<UINT>(TrackPopupMenu(
-      menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, rc.left, rc.top, 0, hwnd_, nullptr));
+      menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_BOTTOMALIGN, pt.x, pt.y - 4, 0, hwnd_, nullptr));
   DestroyMenu(menu);
 
   switch (cmd) {
@@ -813,6 +1124,59 @@ void PopupWindow::show_plus_menu() {
   }
 }
 
+void PopupWindow::show_model_menu() {
+  std::vector<std::string> models;
+  if (settings_.config.backend == core::Backend::Antigravity) {
+    win32::AntigravityProvider prov{win32::AntigravityOptions{}};
+    if (auto list = prov.list_models()) {
+      for (const auto& m : list.value()) {
+        models.push_back(m.name);
+      }
+    }
+  } else {
+    win32::WinHttpClient http;
+    if (auto prov = win32::OllamaProvider::create(http, settings_.config.ollama_base_url)) {
+      if (auto list = prov.value().list_models()) {
+        for (const auto& m : list.value()) {
+          models.push_back(m.name);
+        }
+      }
+    }
+  }
+  if (models.empty())
+    return;
+
+  HMENU menu = CreatePopupMenu();
+  if (!menu)
+    return;
+  const std::string active = settings_.effective_model.value_or("");
+  for (std::size_t i = 0; i < models.size(); ++i) {
+    const UINT flags = MF_STRING | (models[i] == active ? MF_CHECKED : MF_UNCHECKED);
+    AppendMenuW(menu, flags, 6000 + static_cast<UINT>(i), win32::utf8_to_wide(models[i]).c_str());
+  }
+
+  POINT pt{model_pill_rc_.left, model_pill_rc_.bottom};
+  ClientToScreen(hwnd_, &pt);
+  const UINT cmd = static_cast<UINT>(TrackPopupMenu(
+      menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y + 4, 0, hwnd_, nullptr));
+  DestroyMenu(menu);
+
+  if (cmd >= 6000 && (cmd - 6000) < models.size()) {
+    const std::string chosen = models[cmd - 6000];
+    if (chosen == active)
+      return;
+    core::AppConfig cfg = settings_.config;
+    if (cfg.backend == core::Backend::Antigravity) {
+      cfg.antigravity_model = chosen;
+    } else {
+      cfg.model = chosen;
+    }
+    if (auto updated = store_.update(cfg)) {
+      apply_settings(updated.value());
+    }
+  }
+}
+
 void PopupWindow::show_sources_popup() {
   if (last_sources_.empty())
     return;
@@ -825,10 +1189,10 @@ void PopupWindow::show_sources_popup() {
         win32::utf8_to_wide("[" + std::to_string(s.id) + "] " + core::utf8::bounded(s.title, 60));
     AppendMenuW(menu, MF_STRING, 4000 + static_cast<UINT>(i), label.c_str());
   }
-  RECT rc{};
-  GetWindowRect(btn_sources_, &rc);
+  POINT pt{sources_btn_rc_.left, sources_btn_rc_.top};
+  ClientToScreen(hwnd_, &pt);
   const UINT cmd = static_cast<UINT>(TrackPopupMenu(
-      menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_BOTTOMALIGN, rc.left, rc.top, 0, hwnd_, nullptr));
+      menu, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_BOTTOMALIGN, pt.x, pt.y - 4, 0, hwnd_, nullptr));
   DestroyMenu(menu);
   if (cmd >= 4000 && (cmd - 4000) < last_sources_.size()) {
     const auto& url = last_sources_[cmd - 4000].url;
@@ -841,8 +1205,18 @@ LRESULT CALLBACK PopupWindow::input_subclass_proc(HWND hwnd, UINT msg, WPARAM wp
                                                   UINT_PTR, DWORD_PTR ref_data) {
   auto* self = reinterpret_cast<PopupWindow*>(ref_data);
   if (msg == WM_KEYDOWN) {
+    const bool ctrl = win32::is_key_down(VK_CONTROL);
+    const bool alt = win32::is_key_down(VK_MENU);
     if (wp == VK_ESCAPE && self) {
       self->hide_and_cancel();
+      return 0;
+    }
+    if (wp == VK_BACK && ctrl && !alt) {
+      perform_ctrl_backspace(hwnd);
+      return 0;
+    }
+    if (wp == 'A' && ctrl && !alt) {
+      SendMessageW(hwnd, EM_SETSEL, 0, -1);
       return 0;
     }
     if (wp == VK_RETURN && !win32::is_key_down(VK_SHIFT) && self) {
@@ -852,15 +1226,37 @@ LRESULT CALLBACK PopupWindow::input_subclass_proc(HWND hwnd, UINT msg, WPARAM wp
       }
       return 0;
     }
-  }
-  return DefSubclassProc(hwnd, msg, wp, lp);
-}
-
-LRESULT CALLBACK PopupWindow::escape_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
-                                                   UINT_PTR, DWORD_PTR ref_data) {
-  if (msg == WM_KEYDOWN && wp == VK_ESCAPE) {
-    reinterpret_cast<PopupWindow*>(ref_data)->hide_and_cancel();
-    return 0;
+  } else if (msg == WM_CHAR) {
+    // Swallow ASCII DEL (0x7F from Ctrl+Backspace), Ctrl+A (0x01), and plain Enter (0x0D)
+    if (wp == 0x7F || wp == 0x01) {
+      return 0;
+    }
+    if (wp == VK_RETURN && !win32::is_key_down(VK_SHIFT)) {
+      return 0;
+    }
+  } else if (msg == WM_SETFOCUS && self) {
+    self->prompt_focused_ = true;
+    InvalidateRect(self->hwnd_, &self->composer_pill_rc_, FALSE);
+  } else if (msg == WM_KILLFOCUS && self) {
+    self->prompt_focused_ = false;
+    InvalidateRect(self->hwnd_, &self->composer_pill_rc_, FALSE);
+  } else if (msg == WM_PAINT && self) {
+    const LRESULT res = DefSubclassProc(hwnd, msg, wp, lp);
+    if (GetWindowTextLengthW(hwnd) == 0) {
+      HDC hdc = GetDC(hwnd);
+      if (hdc) {
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        HGDIOBJ old = SelectObject(hdc, self->theme_.ui_font);
+        SetTextColor(hdc, self->theme_.muted_text);
+        SetBkMode(hdc, TRANSPARENT);
+        rc.left += 2;
+        DrawTextW(hdc, L"Ask anything...", -1, &rc, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(hdc, old);
+        ReleaseDC(hwnd, hdc);
+      }
+    }
+    return res;
   }
   return DefSubclassProc(hwnd, msg, wp, lp);
 }
@@ -885,17 +1281,106 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
   case WM_SIZE:
     layout_controls();
     return 0;
+  case WM_ERASEBKGND:
+    return 1;
+  case WM_PAINT: {
+    PAINTSTRUCT ps{};
+    HDC hdc = BeginPaint(hwnd_, &ps);
+    RECT rc{};
+    GetClientRect(hwnd_, &rc);
+    paint_chrome(hdc, rc);
+    EndPaint(hwnd_, &ps);
+    return 0;
+  }
   case WM_NCHITTEST: {
     LRESULT hit = DefWindowProcW(hwnd_, msg, wp, lp);
     if (hit == HTCLIENT) {
-      POINT pt{static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp))};
+      POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
       ScreenToClient(hwnd_, &pt);
-      if (pt.y < static_cast<int>(38 * scale_factor_)) {
+      if (pt.y < header_height_ && hit_test_chrome(pt.x, pt.y) == HoverTarget::None) {
         drag_override_ = true;
         return HTCAPTION;
       }
     }
     return hit;
+  }
+  case WM_SETCURSOR: {
+    if (LOWORD(lp) == HTCLIENT) {
+      POINT pt{};
+      GetCursorPos(&pt);
+      ScreenToClient(hwnd_, &pt);
+      if (hit_test_chrome(pt.x, pt.y) != HoverTarget::None) {
+        SetCursor(LoadCursorW(nullptr, IDC_HAND));
+        return TRUE;
+      }
+      if (pt_in_rect(composer_pill_rc_, pt.x, pt.y)) {
+        SetCursor(LoadCursorW(nullptr, IDC_IBEAM));
+        return TRUE;
+      }
+    }
+    break;
+  }
+  case WM_MOUSEMOVE: {
+    if (!tracking_mouse_) {
+      TRACKMOUSEEVENT tme{};
+      tme.cbSize = sizeof(tme);
+      tme.dwFlags = TME_LEAVE;
+      tme.hwndTrack = hwnd_;
+      TrackMouseEvent(&tme);
+      tracking_mouse_ = true;
+    }
+    const HoverTarget next = hit_test_chrome(GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
+    if (next != hover_target_) {
+      hover_target_ = next;
+      InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+    return 0;
+  }
+  case WM_MOUSELEAVE:
+    tracking_mouse_ = false;
+    if (hover_target_ != HoverTarget::None) {
+      hover_target_ = HoverTarget::None;
+      InvalidateRect(hwnd_, nullptr, FALSE);
+    }
+    return 0;
+  case WM_LBUTTONUP: {
+    const int mx = GET_X_LPARAM(lp);
+    const int my = GET_Y_LPARAM(lp);
+    switch (hit_test_chrome(mx, my)) {
+    case HoverTarget::Model:
+      show_model_menu();
+      return 0;
+    case HoverTarget::Close:
+      hide_and_cancel();
+      return 0;
+    case HoverTarget::ClearImg:
+      pending_image_.reset();
+      pending_image_label_.clear();
+      update_context_banner();
+      return 0;
+    case HoverTarget::Sources:
+      show_sources_popup();
+      return 0;
+    case HoverTarget::Plus:
+      show_plus_menu();
+      return 0;
+    case HoverTarget::Send:
+      if (generating_) {
+        cancel_active_turn();
+      } else {
+        const std::string prompt = get_edit_utf8(prompt_edit_);
+        if (!core::utf8::trim_ascii(prompt).empty()) {
+          submit_prompt(core::IntentCustom{prompt});
+        }
+      }
+      return 0;
+    case HoverTarget::None:
+      if (pt_in_rect(composer_pill_rc_, mx, my) && prompt_edit_) {
+        SetFocus(prompt_edit_);
+      }
+      break;
+    }
+    return 0;
   }
   case WM_KEYDOWN:
     if (wp == VK_ESCAPE) {
@@ -910,30 +1395,21 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
     response_view_.handle_notify_link(reinterpret_cast<NMHDR*>(lp));
     return 0;
   case WM_COMMAND:
-    switch (LOWORD(wp)) {
-    case kIdClearImg:
-      pending_image_.reset();
-      pending_image_label_.clear();
-      update_context_banner();
-      return 0;
-    case kIdPlus:
-      show_plus_menu();
-      return 0;
-    case kIdSources:
-      show_sources_popup();
-      return 0;
-    case kIdSend:
-      if (generating_) {
-        cancel_active_turn();
-      } else {
-        const std::string prompt = get_edit_utf8(prompt_edit_);
-        if (!core::utf8::trim_ascii(prompt).empty()) {
-          submit_prompt(core::IntentCustom{prompt});
-        }
+    if (LOWORD(wp) == kIdPrompt && HIWORD(wp) == EN_CHANGE && prompt_edit_) {
+      const bool non_empty = !core::utf8::trim_ascii(get_edit_utf8(prompt_edit_)).empty();
+      const int lines =
+          std::clamp(static_cast<int>(SendMessageW(prompt_edit_, EM_GETLINECOUNT, 0, 0)), 1, 4);
+      const bool changed_empty = (non_empty != prompt_has_text_);
+      prompt_has_text_ = non_empty;
+      if (lines != last_composer_lines_) {
+        layout_controls();
+      } else if (changed_empty) {
+        InvalidateRect(hwnd_, &send_btn_rc_, FALSE);
+      }
+      if (GetWindowTextLengthW(prompt_edit_) == 0 || changed_empty) {
+        InvalidateRect(prompt_edit_, nullptr, TRUE);
       }
       return 0;
-    default:
-      break;
     }
     break;
   case kMsgStreamDelta: {
@@ -951,12 +1427,11 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
   case kMsgStatus: {
     std::unique_ptr<StatusPayload> st(reinterpret_cast<StatusPayload*>(lp));
     if (st) {
-      set_status(st->text);
+      status_text_ = st->text;
       if (st->has_sources) {
         last_sources_ = std::move(st->sources);
-        update_sources_button();
-        layout_controls();
       }
+      layout_controls();
     }
     return 0;
   }
@@ -972,38 +1447,22 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
         last_completed_reply_ = done->final_text;
         last_sources_ = std::move(done->sources);
         response_view_.set_markdown(last_completed_reply_, last_sources_, theme_);
-        set_status("");
+        status_text_.clear();
       } else {
         conversation_.finish(done->identity, std::nullopt);
         response_view_.set_plain_status(done->error_text, theme_.error_text, theme_);
-        set_status("Stopped or failed.");
+        status_text_ = "Stopped or failed.";
       }
     }
     update_action_buttons();
     layout_controls();
     return 0;
   }
-  case WM_CTLCOLORSTATIC: {
-    HDC hdc = reinterpret_cast<HDC>(wp);
-    SetTextColor(hdc, (reinterpret_cast<HWND>(lp) == model_label_ ||
-                       reinterpret_cast<HWND>(lp) == context_label_ ||
-                       reinterpret_cast<HWND>(lp) == status_label_)
-                          ? theme_.muted_text
-                          : theme_.foreground);
-    SetBkColor(hdc, theme_.background);
-    return reinterpret_cast<LRESULT>(theme_.bg_brush);
-  }
   case WM_CTLCOLOREDIT: {
     HDC hdc = reinterpret_cast<HDC>(wp);
     SetTextColor(hdc, theme_.foreground);
-    SetBkColor(hdc, theme_.surface);
-    return reinterpret_cast<LRESULT>(theme_.surface_brush);
-  }
-  case WM_ERASEBKGND: {
-    RECT rc{};
-    GetClientRect(hwnd_, &rc);
-    FillRect(reinterpret_cast<HDC>(wp), &rc, theme_.bg_brush);
-    return 1;
+    SetBkColor(hdc, theme_.composer_bg);
+    return reinterpret_cast<LRESULT>(theme_.composer_brush);
   }
   default:
     break;

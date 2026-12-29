@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.10.0
+
+- Added native LaTeX math rendering (`$...$`, `\(...\)`, `$$...$$`, `\[...\]`) with a C++20 AST parser and 2D GDI+ layout for fractions, roots, scripts, big operators with limits, matrices/cases, accents, and Greek/math symbols.
+- Redesigned the popup chat UI with a darker, more opaque response background (`#141416`, default opacity `96%`, configurable in Settings > Appearance), header model switcher dropdown, rounded inline code pills (fixing literal backticks inside bold code spans), sleek thin scrollbar, and rounded pill composer with `+` menu and circular send/stop button.
+- Fixed `Ctrl+Backspace` (and `Ctrl+A`) in the chat input box with Unicode/Vietnamese word-boundary deletion, preventing stray `0x7F` characters.
+
 ## v0.9.0
 
 - Chat now runs through the Antigravity CLI (`agy acp`), default model `gemini-helium-medium`. The process stays warm between turns and falls back to another signed-in account when one fails.
