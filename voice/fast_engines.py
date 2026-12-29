@@ -36,6 +36,8 @@ EN_TTS_DIR = "vits-piper-en_US-ljspeech-medium"
 ARCHIVES = {
     STT_DIR: (f"{_RELEASES}/asr-models/{STT_DIR}.tar.bz2", "48d0fdc9b3515eb9b00c4dfec2883207ee5ebe5c95b1959e7afce87fc3391938"),
     TTS_DIR: (f"{_RELEASES}/tts-models/{TTS_DIR}.tar.bz2", "fa1367710767d36ed5cf13b4a449e20c35ffd12791c2e47c2e64142bfa55551a"),
+    EN_STT_DIR: (f"{_RELEASES}/asr-models/{EN_STT_DIR}.tar.bz2", "f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b"),
+    EN_TTS_DIR: (f"{_RELEASES}/tts-models/{EN_TTS_DIR}.tar.bz2", "3dfb4b759d8be032a4903a9538d128b0fda2a06ab1de6cbc2d93a97e2dd83dba"),
 }
 SAMPLE_RATE = 16000
 
