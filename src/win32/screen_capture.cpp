@@ -1,7 +1,5 @@
 #include "win32/screen_capture.hpp"
 
-#include "core/base64.hpp"
-
 #include "win32/win_utils.hpp"
 
 // clang-format off
@@ -206,26 +204,6 @@ core::Result<std::vector<std::uint8_t>> encode_png_bytes(const BgraImage& img) {
   return core::Result<std::vector<std::uint8_t>>::ok(std::move(bytes));
 }
 
-core::Result<CapturedImage> finalize_captured_image(const BgraImage& original) {
-  const auto [target_w, target_h] =
-      compute_scaled_dimensions(original.width, original.height, kMaxImageEdge);
-  auto scaled_res = resize_bgra(original, target_w, target_h);
-  if (!scaled_res)
-    return core::Result<CapturedImage>::err(scaled_res.error());
-
-  auto png_res = encode_png_bytes(scaled_res.value());
-  if (!png_res)
-    return core::Result<CapturedImage>::err(png_res.error());
-
-  CapturedImage out;
-  out.original = original;
-  out.encoded_width = target_w;
-  out.encoded_height = target_h;
-  out.png_base64 = core::base64::encode(png_res.value());
-  out.png_bytes = std::move(png_res.value());
-  return core::Result<CapturedImage>::ok(std::move(out));
-}
-
 core::Result<MonitorSnapshot> capture_current_monitor_snapshot() {
   POINT pt{};
   GetCursorPos(&pt);
@@ -300,47 +278,6 @@ core::Result<MonitorSnapshot> capture_current_monitor_snapshot() {
     return core::Result<MonitorSnapshot>::err("Failed to capture monitor pixels.");
   }
   return core::Result<MonitorSnapshot>::ok(std::move(snap));
-}
-
-core::Result<CapturedImage> capture_current_monitor() {
-  auto snap = capture_current_monitor_snapshot();
-  if (!snap)
-    return core::Result<CapturedImage>::err(snap.error());
-  return finalize_captured_image(snap.value().image);
-}
-
-core::Result<CapturedImage> crop_region(const MonitorSnapshot& snapshot,
-                                        const NormalizedRegion& region) {
-  if (region.width <= 0.0 || region.height <= 0.0 || region.x < 0.0 || region.y < 0.0 ||
-      region.x + region.width > 1.001 || region.y + region.height > 1.001) {
-    return core::Result<CapturedImage>::err("Select a valid region on the monitor.");
-  }
-
-  const std::uint32_t x0 = static_cast<std::uint32_t>(std::llround(region.x * snapshot.width));
-  const std::uint32_t y0 = static_cast<std::uint32_t>(std::llround(region.y * snapshot.height));
-  const std::uint32_t cw = static_cast<std::uint32_t>(std::llround(region.width * snapshot.width));
-  const std::uint32_t ch =
-      static_cast<std::uint32_t>(std::llround(region.height * snapshot.height));
-
-  if (cw < kMinRegionEdge || ch < kMinRegionEdge || x0 + cw > snapshot.width ||
-      y0 + ch > snapshot.height) {
-    return core::Result<CapturedImage>::err("Selected region is too small (minimum 24x24 pixels).");
-  }
-
-  BgraImage cropped;
-  cropped.width = cw;
-  cropped.height = ch;
-  cropped.pixels.resize(static_cast<std::size_t>(cw) * ch * 4);
-
-  const std::size_t src_stride = static_cast<std::size_t>(snapshot.width) * 4;
-  const std::size_t dst_stride = static_cast<std::size_t>(cw) * 4;
-  for (std::uint32_t y = 0; y < ch; ++y) {
-    std::memcpy(cropped.pixels.data() + static_cast<std::size_t>(y) * dst_stride,
-                snapshot.image.pixels.data() + static_cast<std::size_t>(y0 + y) * src_stride +
-                    static_cast<std::size_t>(x0) * 4,
-                dst_stride);
-  }
-  return finalize_captured_image(cropped);
 }
 
 } // namespace templlm::win32
