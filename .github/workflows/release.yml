@@ -94,26 +94,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $version = "${{ steps.meta.outputs.version }}"
-          $distDir = Join-Path (Get-Location) "dist"
-          $stageDir = Join-Path $distDir "portable-stage"
-          $zipPath = Join-Path $distDir "TempLLM-v$version-win64-portable.zip"
-
-          if (Test-Path $stageDir) {
-            Remove-Item $stageDir -Recurse -Force
-          }
-          New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
-
-          Copy-Item "build\windows-msvc-release\TempLLM.exe" -Destination $stageDir
-          Copy-Item "README.md" -Destination $stageDir
-          Copy-Item "LICENSE" -Destination $stageDir
-          Copy-Item "CHANGELOG.md" -Destination $stageDir
-
-          if (Test-Path $zipPath) {
-            Remove-Item $zipPath -Force
-          }
-          Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -Force
-          Remove-Item $stageDir -Recurse -Force
-          Write-Host "Created $zipPath"
+          .\scripts\package-portable.ps1 -ExePath "build\windows-msvc-release\TempLLM.exe" -Version $version
 
       - name: Ensure NSIS is available
         shell: pwsh

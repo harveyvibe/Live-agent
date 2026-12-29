@@ -237,41 +237,17 @@ try {
   Invoke-Stage -Name "6/6 Portable ZIP packaging" -Action {
     $exePath = Join-Path $repoRoot ("build\" + $Preset + "\TempLLM.exe")
     $distDir = Join-Path $repoRoot "dist"
-    $stageDir = Join-Path $distDir "portable-stage"
     $zipName = "TempLLM-v$($script:appVersion)-win64-portable.zip"
     $zipPath = Join-Path $distDir $zipName
     $sumsPath = Join-Path $distDir "SHA256SUMS.txt"
 
-    if (-not (Test-Path $distDir)) {
-      New-Item -ItemType Directory -Path $distDir -Force | Out-Null
-    }
-    if (Test-Path $stageDir) {
-      Remove-Item -Path $stageDir -Recurse -Force
-    }
-    New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
-
-    try {
-      Copy-Item -Path $exePath -Destination $stageDir
-      Copy-Item -Path "README.md" -Destination $stageDir
-      Copy-Item -Path "LICENSE" -Destination $stageDir
-      Copy-Item -Path "CHANGELOG.md" -Destination $stageDir
-
-      if (Test-Path $zipPath) {
-        Remove-Item -Path $zipPath -Force
-      }
-      Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $zipPath -Force
-    } finally {
-      if (Test-Path $stageDir) {
-        Remove-Item -Path $stageDir -Recurse -Force
-      }
-    }
+    & (Join-Path $repoRoot "scripts\package-portable.ps1") -ExePath $exePath -Version $script:appVersion
 
     $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $sumsContent = "$hash  $zipName`n"
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($sumsPath, $sumsContent, $utf8NoBom)
 
-    Write-Host "Created: $zipPath"
     Write-Host "SHA256:  $hash  $zipName"
   }
 

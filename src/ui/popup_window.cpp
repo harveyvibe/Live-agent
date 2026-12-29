@@ -291,8 +291,12 @@ void PopupWindow::layout_controls() {
   // Header row (painted in WM_PAINT)
   header_height_ = static_cast<int>(std::llround(48 * s));
   const int close_sz = static_cast<int>(std::llround(26 * s));
+  const int header_btn_gap = static_cast<int>(std::llround(6 * s));
   close_btn_rc_ = RECT{W - pad_x - close_sz, (header_height_ - close_sz) / 2, W - pad_x,
                        (header_height_ + close_sz) / 2};
+  settings_btn_rc_ =
+      RECT{close_btn_rc_.left - header_btn_gap - close_sz, (header_height_ - close_sz) / 2,
+           close_btn_rc_.left - header_btn_gap, (header_height_ + close_sz) / 2};
 
   // Measure title & model pill for accurate hover/click hit rects
   int title_w = static_cast<int>(std::llround(74 * s));
@@ -316,7 +320,7 @@ void PopupWindow::layout_controls() {
 
   const int pill_h = static_cast<int>(std::llround(26 * s));
   const int pill_x = pad_x + title_w + static_cast<int>(std::llround(12 * s));
-  const int max_model_x = close_btn_rc_.left - static_cast<int>(std::llround(10 * s));
+  const int max_model_x = settings_btn_rc_.left - static_cast<int>(std::llround(10 * s));
   const int pill_r =
       std::min(max_model_x, pill_x + model_w + static_cast<int>(std::llround(16 * s)));
   model_pill_rc_ = RECT{pill_x, (header_height_ - pill_h) / 2, std::max(pill_x + 24, pill_r),
@@ -432,6 +436,35 @@ void PopupWindow::paint_chrome(HDC hdc, const RECT& client) {
     // Model selector hover pill
     if (hover_target_ == HoverTarget::Model) {
       fill_rounded_rect(g, model_pill_rc_, static_cast<float>(6.0 * s), theme_.button_bg);
+    }
+
+    // Settings button (gear icon)
+    if (hover_target_ == HoverTarget::Settings) {
+      fill_rounded_rect(g, settings_btn_rc_, static_cast<float>(13.0 * s), theme_.button_bg);
+    }
+    {
+      const float cx = static_cast<float>(settings_btn_rc_.left + settings_btn_rc_.right) * 0.5f;
+      const float cy = static_cast<float>(settings_btn_rc_.top + settings_btn_rc_.bottom) * 0.5f;
+      const float r_ring = static_cast<float>(4.4 * s);
+      const float r_tooth_in = static_cast<float>(4.6 * s);
+      const float r_tooth_out = static_cast<float>(6.3 * s);
+      const COLORREF gear_col =
+          hover_target_ == HoverTarget::Settings ? theme_.foreground : theme_.muted_text;
+      Gdiplus::Pen gpen(to_gp(gear_col), static_cast<float>(1.5 * s));
+      gpen.SetStartCap(Gdiplus::LineCapRound);
+      gpen.SetEndCap(Gdiplus::LineCapRound);
+      g.DrawEllipse(&gpen, cx - r_ring, cy - r_ring, r_ring * 2.0f, r_ring * 2.0f);
+      constexpr float kPi = 3.14159265f;
+      for (int i = 0; i < 8; ++i) {
+        const float angle = static_cast<float>(i) * (kPi * 0.25f);
+        const float dx = std::cos(angle);
+        const float dy = std::sin(angle);
+        g.DrawLine(&gpen, cx + dx * r_tooth_in, cy + dy * r_tooth_in, cx + dx * r_tooth_out,
+                   cy + dy * r_tooth_out);
+      }
+      const float r_center = static_cast<float>(1.4 * s);
+      Gdiplus::SolidBrush cbrush(to_gp(gear_col));
+      g.FillEllipse(&cbrush, cx - r_center, cy - r_center, r_center * 2.0f, r_center * 2.0f);
     }
 
     // Close button (×)
@@ -616,6 +649,8 @@ void PopupWindow::paint_chrome(HDC hdc, const RECT& client) {
 PopupWindow::HoverTarget PopupWindow::hit_test_chrome(int x, int y) const {
   if (pt_in_rect(model_pill_rc_, x, y))
     return HoverTarget::Model;
+  if (pt_in_rect(settings_btn_rc_, x, y))
+    return HoverTarget::Settings;
   if (pt_in_rect(close_btn_rc_, x, y))
     return HoverTarget::Close;
   if (pt_in_rect(clear_img_rc_, x, y))
@@ -1242,6 +1277,10 @@ LRESULT CALLBACK PopupWindow::input_subclass_proc(HWND hwnd, UINT msg, WPARAM wp
       SendMessageW(hwnd, EM_SETSEL, 0, -1);
       return 0;
     }
+    if (wp == VK_OEM_COMMA && ctrl && !alt && self && self->callbacks_.on_open_settings) {
+      self->callbacks_.on_open_settings();
+      return 0;
+    }
     if (wp == VK_RETURN && !win32::is_key_down(VK_SHIFT) && self) {
       const std::string prompt = get_edit_utf8(hwnd);
       if (!core::utf8::trim_ascii(prompt).empty()) {
@@ -1373,6 +1412,11 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
     case HoverTarget::Model:
       show_model_menu();
       return 0;
+    case HoverTarget::Settings:
+      if (callbacks_.on_open_settings) {
+        callbacks_.on_open_settings();
+      }
+      return 0;
     case HoverTarget::Close:
       hide_and_cancel();
       return 0;
@@ -1408,6 +1452,11 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
   case WM_KEYDOWN:
     if (wp == VK_ESCAPE) {
       hide_and_cancel();
+      return 0;
+    }
+    if (wp == VK_OEM_COMMA && win32::is_key_down(VK_CONTROL) && !win32::is_key_down(VK_MENU) &&
+        callbacks_.on_open_settings) {
+      callbacks_.on_open_settings();
       return 0;
     }
     break;

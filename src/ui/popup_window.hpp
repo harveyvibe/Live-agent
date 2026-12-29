@@ -29,6 +29,7 @@ public:
     std::function<void()> on_capture_screen;
     std::function<void()> on_capture_region;
     std::function<void()> on_attach_window;
+    std::function<void()> on_open_settings;
   };
 
   PopupWindow(win32::SettingsStore& store, Callbacks callbacks);
@@ -55,7 +56,7 @@ public:
   void show_notice(const std::string& message);
 
 private:
-  enum class HoverTarget { None, Model, Close, ClearImg, Sources, Plus, Send };
+  enum class HoverTarget { None, Model, Settings, Close, ClearImg, Sources, Plus, Send };
 
   static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
   static LRESULT CALLBACK input_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
@@ -100,6 +101,7 @@ private:
   // Custom-painted chrome geometry
   int header_height_ = 46;
   RECT model_pill_rc_{};
+  RECT settings_btn_rc_{};
   RECT close_btn_rc_{};
   RECT context_row_rc_{};
   RECT clear_img_rc_{};
