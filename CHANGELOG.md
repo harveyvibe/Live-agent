@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.12.1
+
+- The voice bar says so when the microphone is muted in Windows, instead of showing "Đang nghe..." forever, and goes back to listening once it is unmuted.
+- Quitting and restarting is reliable:
+  - "Quit" was ignored while Settings, the window picker or the region overlay was open. It now always closes the app, within 3 seconds even if something hangs.
+  - Starting TempLLM while an old copy hung or was still closing did nothing. The new one now waits up to 5 seconds, ends the old one and takes over.
+  - Starting a different build replaces the running one, instead of bringing the old version to the front. The installer closes a running copy first.
+  - "Quit TempLLM" is also in the popup's `+` menu and on `Ctrl+Q`; the close button only hides the popup. `TempLLM.exe --quit` does the same from a script.
+
 ## v0.12.0
 
 - Live voice mode understands and speaks English as well as Vietnamese, and you can switch between turns. It used to force English speech through a Vietnamese-only recognizer, so the model answered nonsense. The two English models (about 170 MB) download in the background the first time live mode starts; `scripts/setup-voice.ps1` fetches them too.

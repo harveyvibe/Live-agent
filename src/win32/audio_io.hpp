@@ -33,6 +33,10 @@ struct RecordedAudio {
   bool has_signal = false; // false when the device delivered nothing but digital silence
 };
 
+// True when Windows itself silences the default microphone (muted, or its volume at zero). Such a
+// microphone still delivers near-silent audio, so recording alone cannot tell it from a quiet room.
+[[nodiscard]] bool is_default_microphone_muted();
+
 // Records a single voice utterance from the default Windows audio input device
 // using energy-based VAD that adapts to background noise, with pre-roll buffering and cancellation
 // support.

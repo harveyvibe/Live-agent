@@ -34,8 +34,10 @@ constexpr std::uint32_t kLiveContextTokens = 4096;
 constexpr std::uint32_t kLiveReplyTokens = 220;
 constexpr std::uint32_t kScreenIntervalMs = 2000;
 constexpr std::uint32_t kScreenMaxEdge = 1024;
+constexpr const char* kMicMutedText = "Mic đang tắt trong Windows";
 constexpr double kLiveTemperature = 0.3; // the small live model rambles at its default of 1.0
 constexpr int kMaxFailuresInARow = 4;
+constexpr ULONGLONG kMicMuteCheckMs = 1000;
 
 using ChatResult = core::Result<core::ChatMessage, core::ProviderError>;
 
@@ -549,6 +551,20 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
   log.write("session started, live model " + std::string(use_live_model ? "on" : "off"));
   std::optional<core::SpeechLanguage> language;
   int failures = 0;
+  bool mic_muted = false;
+  ULONGLONG mic_checked_at = 0;
+  // Without this a muted microphone looks like an app that stopped listening.
+  auto check_mic = [&] {
+    if (mic_checked_at != 0 && GetTickCount64() - mic_checked_at < kMicMuteCheckMs)
+      return;
+    mic_checked_at = GetTickCount64();
+    const bool muted = win32::is_default_microphone_muted();
+    if (muted == mic_muted)
+      return;
+    mic_muted = muted;
+    log.write(muted ? "microphone muted in Windows" : "microphone unmuted");
+    update_ui_state(VoiceBarState::Listening, muted ? kMicMutedText : "Đang nghe...");
+  };
   // Most failures pass (a headset reconnects, a server restarts), so the conversation goes on by
   // itself and only stops when they keep coming.
   auto recover_from = [&](const std::string& error) {
@@ -656,7 +672,7 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     };
 
     // --- Listen ---
-    update_ui_state(VoiceBarState::Listening, "Đang nghe...");
+    update_ui_state(VoiceBarState::Listening, mic_muted ? kMicMutedText : "Đang nghe...");
     win32::VadOptions vad;
     vad.sample_rate = 16000;
     vad.silence_ms = vcfg.vad_silence_ms;
@@ -673,7 +689,11 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     }
 
     auto rec = recorder_.record_utterance(
-        vad, turn_cancel, [&](float rms) { audio_level_.store(rms, std::memory_order_relaxed); },
+        vad, turn_cancel,
+        [&](float rms) {
+          audio_level_.store(rms, std::memory_order_relaxed);
+          check_mic();
+        },
         [&] {
           frame = screen_.latest();
           if (!use_live_model)
@@ -700,6 +720,8 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
       continue;
     }
     if (!rec.value().speech_detected || rec.value().samples.empty()) {
+      if (mic_muted)
+        continue;
       log.write(rec.value().has_signal ? "no speech" : "no signal from the microphone");
       if (!rec.value().has_signal)
         recover_from("Mic không có tín hiệu");

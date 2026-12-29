@@ -16,6 +16,9 @@
 
 // clang-format off
 #include <mmsystem.h>
+#include <mmdeviceapi.h>
+#include <endpointvolume.h>
+#include <wrl/client.h>
 // clang-format on
 
 namespace templlm::win32 {
@@ -281,6 +284,30 @@ void cleanup_wave_in(HWAVEIN& hwi, std::vector<WAVEHDR>& headers,
 }
 
 } // namespace
+
+bool is_default_microphone_muted() {
+  const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  bool muted = false;
+  {
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IMMDeviceEnumerator> devices;
+    ComPtr<IMMDevice> microphone;
+    ComPtr<IAudioEndpointVolume> volume;
+    if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                   IID_PPV_ARGS(devices.GetAddressOf()))) &&
+        SUCCEEDED(devices->GetDefaultAudioEndpoint(eCapture, eConsole, &microphone)) &&
+        SUCCEEDED(microphone->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr,
+                                       reinterpret_cast<void**>(volume.GetAddressOf())))) {
+      BOOL mute = FALSE;
+      float level = 1.0f;
+      muted = (SUCCEEDED(volume->GetMute(&mute)) && mute != FALSE) ||
+              (SUCCEEDED(volume->GetMasterVolumeLevelScalar(&level)) && level <= 0.0f);
+    }
+  }
+  if (SUCCEEDED(com))
+    CoUninitialize();
+  return muted;
+}
 
 core::Result<RecordedAudio>
 AudioRecorder::record_utterance(const VadOptions& opts, const core::CancellationToken& cancel,

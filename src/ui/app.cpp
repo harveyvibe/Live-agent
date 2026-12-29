@@ -11,13 +11,14 @@
 #include "win32/window_capture.hpp"
 
 #include <commctrl.h>
+#include <thread>
 
 #include "resource.h"
 
 namespace templlm::ui {
 namespace {
 
-constexpr const wchar_t* kHostClass = L"TempLlmHostMessageWindow";
+constexpr DWORD kQuitDeadlineMs = 3000;
 
 } // namespace
 
@@ -244,9 +245,17 @@ void TempLlmApp::reload_hotkeys() {
 }
 
 int TempLlmApp::run(HINSTANCE instance, bool start_hidden) {
-  if (!instance_guard_.is_primary()) {
-    instance_guard_.notify_existing();
+  switch (instance_guard_.claim()) {
+  case win32::SingleInstanceGuard::Claim::Primary:
+    break;
+  case win32::SingleInstanceGuard::Claim::Existing:
     return 0;
+  case win32::SingleInstanceGuard::Claim::Stuck:
+    MessageBoxW(nullptr,
+                L"Another copy of TempLLM is still running and could not be closed.\n"
+                L"End TempLLM.exe in Task Manager, then start it again.",
+                L"TempLLM", MB_OK | MB_ICONWARNING);
+    return 1;
   }
 
   INITCOMMONCONTROLSEX icc{};
@@ -273,13 +282,14 @@ int TempLlmApp::run(HINSTANCE instance, bool start_hidden) {
   wc.cbSize = sizeof(wc);
   wc.lpfnWndProc = host_wnd_proc;
   wc.hInstance = instance;
-  wc.lpszClassName = kHostClass;
+  wc.lpszClassName = win32::SingleInstanceGuard::host_window_class();
   RegisterClassExW(&wc);
 
   // Use a hidden top-level tool window (not HWND_MESSAGE) so broadcast messages such as
   // SingleInstanceGuard focus notifications and TaskbarCreated are delivered reliably.
-  host_hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kHostClass, L"TempLlmHost",
-                               WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance, this);
+  host_hwnd_ =
+      CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"TempLlmHost",
+                      WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance, this);
   if (!host_hwnd_)
     return 1;
 
@@ -295,6 +305,7 @@ int TempLlmApp::run(HINSTANCE instance, bool start_hidden) {
   cbs.on_capture_region = [this]() { capture_region_flow(); };
   cbs.on_attach_window = [this]() { attach_window_flow(); };
   cbs.on_open_settings = [this]() { open_settings(); };
+  cbs.on_quit = []() { PostQuitMessage(0); };
 
   popup_ = std::make_unique<PopupWindow>(*store_, std::move(cbs));
   if (!popup_->create(app_icon_)) {
@@ -320,6 +331,13 @@ int TempLlmApp::run(HINSTANCE instance, bool start_hidden) {
     TranslateMessage(&msg);
     DispatchMessageW(&msg);
   }
+
+  // Cleaning up waits for network, audio and model threads. If one of them hangs, end the process
+  // anyway: an invisible leftover would keep the microphone, the hotkeys and the instance lock.
+  std::thread([] {
+    Sleep(kQuitDeadlineMs);
+    TerminateProcess(GetCurrentProcess(), 0);
+  }).detach();
   return static_cast<int>(msg.wParam);
 }
 

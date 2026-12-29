@@ -3,6 +3,7 @@
 #include "ui/app.hpp"
 
 #include "win32/screen_capture.hpp"
+#include "win32/single_instance.hpp"
 #include "win32/win_utils.hpp"
 #include "win32/winhttp_client.hpp"
 
@@ -103,6 +104,10 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
       if (arg == "--smoke-test") {
         LocalFree(argv);
         return run_smoke_test();
+      }
+      if (arg == "--quit") {
+        LocalFree(argv);
+        return templlm::win32::SingleInstanceGuard::quit_running() ? 0 : 1;
       }
       if (arg == "--background" || arg == "--tray") {
         start_hidden = true;

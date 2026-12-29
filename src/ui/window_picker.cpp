@@ -235,6 +235,10 @@ std::optional<win32::WindowChoice> show_window_picker_modal(HWND owner,
       DispatchMessageW(&msg);
     }
   }
+  if (!st.finished) { // the app is quitting: pass WM_QUIT on to the main loop
+    DestroyWindow(hwnd);
+    PostQuitMessage(0);
+  }
 
   if (owner && IsWindow(owner)) {
     EnableWindow(owner, TRUE);
