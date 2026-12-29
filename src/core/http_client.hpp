@@ -72,7 +72,7 @@ struct HttpRequest {
   std::uint32_t timeout_ms = 30000;
   bool follow_redirects = true;
   bool disable_proxy = false;
-  std::string user_agent = "Snippet/" SNIPPET_VERSION_STR;
+  std::string user_agent = "TempLLM/" SNIPPET_VERSION_STR;
   std::size_t max_response_bytes = 2 * 1024 * 1024;
   // Optional IP override for DNS-pinned SSRF-safe requests.
   std::string pinned_ip;

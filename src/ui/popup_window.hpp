@@ -25,8 +25,6 @@ namespace snippet::ui {
 class PopupWindow {
 public:
   struct Callbacks {
-    std::function<void()> on_open_settings;
-    std::function<void()> on_recapture;
     std::function<void()> on_capture_screen;
     std::function<void()> on_capture_region;
     std::function<void()> on_attach_window;
@@ -60,18 +58,20 @@ private:
   static LRESULT CALLBACK input_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                                               UINT_PTR subclass_id, DWORD_PTR ref_data);
 
+  static LRESULT CALLBACK escape_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                                               UINT_PTR subclass_id, DWORD_PTR ref_data);
+
   LRESULT handle_message(UINT msg, WPARAM wp, LPARAM lp);
   void create_controls();
   void layout_controls();
   void update_context_banner();
   void update_action_buttons();
   void update_sources_button();
+  void set_status(std::string_view text);
+  void apply_opacity();
   void start_new_conversation();
   void cancel_active_turn();
   void submit_prompt(const core::PromptIntent& intent);
-  void retry_last_turn();
-  void copy_current_reply();
-  void replace_with_current_reply();
   void attach_file_dialog();
   void show_plus_menu();
   void show_sources_popup();
@@ -91,22 +91,11 @@ private:
   // Controls
   HWND title_label_ = nullptr;
   HWND model_label_ = nullptr;
-  HWND btn_new_ = nullptr;
-  HWND btn_recapture_ = nullptr;
-  HWND btn_settings_ = nullptr;
-  HWND btn_close_ = nullptr;
   HWND context_label_ = nullptr;
   HWND btn_clear_img_ = nullptr;
-  HWND btn_explain_ = nullptr;
-  HWND btn_summarize_ = nullptr;
-  HWND btn_refine_ = nullptr;
-  HWND btn_research_ = nullptr;
   RichMarkdownView response_view_;
   HWND status_label_ = nullptr;
   HWND btn_sources_ = nullptr;
-  HWND btn_copy_ = nullptr;
-  HWND btn_replace_ = nullptr;
-  HWND btn_retry_ = nullptr;
   HWND btn_plus_ = nullptr;
   HWND prompt_edit_ = nullptr;
   HWND btn_send_ = nullptr;
@@ -120,7 +109,7 @@ private:
   std::string pending_image_label_;
   std::string current_stream_text_;
   std::string last_completed_reply_;
-  std::optional<core::PromptIntent> last_intent_;
+  std::string context_text_;
   std::vector<core::Source> last_sources_;
   bool generating_ = false;
   bool has_initial_turn_ = false;

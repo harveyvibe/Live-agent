@@ -8,7 +8,7 @@ namespace snippet::win32 {
 namespace {
 
 constexpr const wchar_t* kRunKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-constexpr const wchar_t* kValueName = L"Snippet";
+constexpr const wchar_t* kValueName = L"TempLLM";
 
 } // namespace
 
@@ -44,7 +44,7 @@ core::Result<void> set_autostart_enabled(bool enabled) {
   const auto exe = executable_path();
   if (exe.empty()) {
     RegCloseKey(key);
-    return core::Result<void>::err("Could not determine Snippet executable path.");
+    return core::Result<void>::err("Could not determine TempLLM executable path.");
   }
 
   const std::wstring cmd = L"\"" + exe.wstring() + L"\"";

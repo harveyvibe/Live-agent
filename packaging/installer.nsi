@@ -1,4 +1,4 @@
-; Snippet per-user Windows installer (NSIS Modern UI 2)
+; TempLLM per-user Windows installer (NSIS Modern UI 2)
 
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
@@ -8,17 +8,17 @@
 !endif
 
 !ifndef EXE_PATH
-  !define EXE_PATH "${__FILEDIR__}\..\build\windows-msvc-release\snippet.exe"
+  !define EXE_PATH "${__FILEDIR__}\..\build\windows-msvc-release\TempLLM.exe"
 !endif
 
 !ifndef OUT_FILE
-  !define OUT_FILE "${__FILEDIR__}\..\dist\Snippet-v${APP_VERSION}-win64-setup.exe"
+  !define OUT_FILE "${__FILEDIR__}\..\dist\TempLLM-v${APP_VERSION}-win64-setup.exe"
 !endif
 
-!define APP_NAME "Snippet"
-!define APP_PUBLISHER "Snippet C++ Contributors"
+!define APP_NAME "TempLLM"
+!define APP_PUBLISHER "TempLLM C++ Contributors"
 !define APP_URL "https://github.com/zavayu/snippet"
-!define APP_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Snippet"
+!define APP_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\TempLLM"
 !define APP_RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 
 Unicode true
@@ -26,7 +26,7 @@ SetCompressor /SOLID lzma
 
 Name "${APP_NAME} ${APP_VERSION}"
 OutFile "${OUT_FILE}"
-InstallDir "$LOCALAPPDATA\Snippet"
+InstallDir "$LOCALAPPDATA\TempLLM"
 InstallDirRegKey HKCU "${APP_UNINST_KEY}" "InstallLocation"
 RequestExecutionLevel user
 BrandingText "${APP_NAME} v${APP_VERSION}"
@@ -42,7 +42,7 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 ${APP_PUBLISHER}"
 !define MUI_ICON "${__FILEDIR__}\..\src\resources\snippet.ico"
 !define MUI_UNICON "${__FILEDIR__}\..\src\resources\snippet.ico"
 !define MUI_ABORTWARNING
-!define MUI_FINISHPAGE_RUN "$INSTDIR\snippet.exe"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\TempLLM.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch ${APP_NAME}"
 
 !insertmacro MUI_PAGE_WELCOME
@@ -58,26 +58,31 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 ${APP_PUBLISHER}"
 !insertmacro MUI_LANGUAGE "English"
 
 Section "${APP_NAME} (required)" SecMain
+  ; Move a sign-in entry left by the app's previous name.
+  ReadRegStr $0 HKCU "${APP_RUN_KEY}" "Snippet"
+  StrCmp $0 "" +3
+    DeleteRegValue HKCU "${APP_RUN_KEY}" "Snippet"
+    WriteRegStr HKCU "${APP_RUN_KEY}" "${APP_NAME}" '"$INSTDIR\TempLLM.exe"'
   SectionIn RO
   SetShellVarContext current
   SetOutPath "$INSTDIR"
 
-  File "/oname=snippet.exe" "${EXE_PATH}"
+  File "/oname=TempLLM.exe" "${EXE_PATH}"
   File "${__FILEDIR__}\..\README.md"
   File "${__FILEDIR__}\..\LICENSE"
   File "${__FILEDIR__}\..\CHANGELOG.md"
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
-  CreateDirectory "$SMPROGRAMS\Snippet"
-  CreateShortcut "$SMPROGRAMS\Snippet\Snippet.lnk" "$INSTDIR\snippet.exe" "" "$INSTDIR\snippet.exe" 0
-  CreateShortcut "$SMPROGRAMS\Snippet\Uninstall Snippet.lnk" "$INSTDIR\Uninstall.exe"
+  CreateDirectory "$SMPROGRAMS\TempLLM"
+  CreateShortcut "$SMPROGRAMS\TempLLM\TempLLM.lnk" "$INSTDIR\TempLLM.exe" "" "$INSTDIR\TempLLM.exe" 0
+  CreateShortcut "$SMPROGRAMS\TempLLM\Uninstall TempLLM.lnk" "$INSTDIR\Uninstall.exe"
 
   WriteRegStr HKCU "${APP_UNINST_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKCU "${APP_UNINST_KEY}" "DisplayVersion" "${APP_VERSION}"
   WriteRegStr HKCU "${APP_UNINST_KEY}" "Publisher" "${APP_PUBLISHER}"
   WriteRegStr HKCU "${APP_UNINST_KEY}" "URLInfoAbout" "${APP_URL}"
-  WriteRegStr HKCU "${APP_UNINST_KEY}" "DisplayIcon" "$INSTDIR\snippet.exe,0"
+  WriteRegStr HKCU "${APP_UNINST_KEY}" "DisplayIcon" "$INSTDIR\TempLLM.exe,0"
   WriteRegStr HKCU "${APP_UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${APP_UNINST_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "${APP_UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
@@ -91,16 +96,16 @@ SectionEnd
 
 Section /o "Desktop shortcut" SecDesktop
   SetShellVarContext current
-  CreateShortcut "$DESKTOP\Snippet.lnk" "$INSTDIR\snippet.exe" "" "$INSTDIR\snippet.exe" 0
+  CreateShortcut "$DESKTOP\TempLLM.lnk" "$INSTDIR\TempLLM.exe" "" "$INSTDIR\TempLLM.exe" 0
 SectionEnd
 
-Section /o "Launch Snippet at sign-in" SecAutostart
-  WriteRegStr HKCU "${APP_RUN_KEY}" "${APP_NAME}" '"$INSTDIR\snippet.exe"'
+Section /o "Launch TempLLM at sign-in" SecAutostart
+  WriteRegStr HKCU "${APP_RUN_KEY}" "${APP_NAME}" '"$INSTDIR\TempLLM.exe"'
 SectionEnd
 
-LangString DESC_SecMain ${LANG_ENGLISH} "Install Snippet executable, documentation, Start Menu shortcuts, and uninstaller."
-LangString DESC_SecDesktop ${LANG_ENGLISH} "Create a shortcut to Snippet on the Desktop."
-LangString DESC_SecAutostart ${LANG_ENGLISH} "Automatically launch Snippet when you sign in to Windows."
+LangString DESC_SecMain ${LANG_ENGLISH} "Install TempLLM executable, documentation, Start Menu shortcuts, and uninstaller."
+LangString DESC_SecDesktop ${LANG_ENGLISH} "Create a shortcut to TempLLM on the Desktop."
+LangString DESC_SecAutostart ${LANG_ENGLISH} "Automatically launch TempLLM when you sign in to Windows."
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} $(DESC_SecMain)
@@ -111,17 +116,17 @@ LangString DESC_SecAutostart ${LANG_ENGLISH} "Automatically launch Snippet when 
 Section "Uninstall"
   SetShellVarContext current
 
-  Delete "$INSTDIR\snippet.exe"
+  Delete "$INSTDIR\TempLLM.exe"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\CHANGELOG.md"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
 
-  Delete "$SMPROGRAMS\Snippet\Snippet.lnk"
-  Delete "$SMPROGRAMS\Snippet\Uninstall Snippet.lnk"
-  RMDir "$SMPROGRAMS\Snippet"
-  Delete "$DESKTOP\Snippet.lnk"
+  Delete "$SMPROGRAMS\TempLLM\TempLLM.lnk"
+  Delete "$SMPROGRAMS\TempLLM\Uninstall TempLLM.lnk"
+  RMDir "$SMPROGRAMS\TempLLM"
+  Delete "$DESKTOP\TempLLM.lnk"
 
   DeleteRegValue HKCU "${APP_RUN_KEY}" "${APP_NAME}"
   DeleteRegKey HKCU "${APP_UNINST_KEY}"

@@ -16,7 +16,16 @@ SettingsStore::SettingsStore(std::filesystem::path file_path)
     : file_path_(std::move(file_path)), mutex_(std::make_unique<std::mutex>()) {}
 
 core::Result<SettingsStore> SettingsStore::load_default() {
-  return load_from(app_config_dir() / L"settings.json");
+  const auto dir = app_config_dir();
+  const auto path = dir / L"settings.json";
+  // Carry settings over from the app's previous name.
+  const auto legacy = dir.parent_path() / L"com.snippet.app" / L"settings.json";
+  std::error_code ec;
+  if (!std::filesystem::exists(path, ec) && std::filesystem::exists(legacy, ec)) {
+    std::filesystem::create_directories(dir, ec);
+    std::filesystem::copy_file(legacy, path, ec);
+  }
+  return load_from(path);
 }
 
 core::Result<SettingsStore> SettingsStore::load_from(std::filesystem::path file_path) {
@@ -24,7 +33,7 @@ core::Result<SettingsStore> SettingsStore::load_from(std::filesystem::path file_
   if (std::filesystem::exists(file_path)) {
     std::ifstream in(file_path, std::ios::in | std::ios::binary);
     if (!in) {
-      return core::Result<SettingsStore>::err("Snippet could not read its saved settings file.");
+      return core::Result<SettingsStore>::err("TempLLM could not read its saved settings file.");
     }
     std::ostringstream ss;
     ss << in.rdbuf();
@@ -72,7 +81,7 @@ core::Result<core::SettingsSnapshot> SettingsStore::update(const core::AppConfig
     std::filesystem::create_directories(file_path_.parent_path(), ec);
     if (ec) {
       return core::Result<core::SettingsSnapshot>::err(
-          "Snippet could not create settings directory: " + ec.message());
+          "TempLLM could not create settings directory: " + ec.message());
     }
   }
 
@@ -84,13 +93,13 @@ core::Result<core::SettingsSnapshot> SettingsStore::update(const core::AppConfig
     std::ofstream out(tmp_path, std::ios::out | std::ios::trunc | std::ios::binary);
     if (!out) {
       return core::Result<core::SettingsSnapshot>::err(
-          "Snippet could not write temporary settings file.");
+          "TempLLM could not write temporary settings file.");
     }
     out.write(serialized.data(), static_cast<std::streamsize>(serialized.size()));
     out.flush();
     if (!out) {
       std::filesystem::remove(tmp_path, ec);
-      return core::Result<core::SettingsSnapshot>::err("Snippet could not flush settings.json.");
+      return core::Result<core::SettingsSnapshot>::err("TempLLM could not flush settings.json.");
     }
   }
 
@@ -98,7 +107,7 @@ core::Result<core::SettingsSnapshot> SettingsStore::update(const core::AppConfig
                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
     std::filesystem::remove(tmp_path, ec);
     return core::Result<core::SettingsSnapshot>::err(
-        "Snippet could not replace settings.json atomically.");
+        "TempLLM could not replace settings.json atomically.");
   }
 
   {
