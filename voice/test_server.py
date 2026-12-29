@@ -1,4 +1,4 @@
-"""Pure-Python unit tests for TempLLM Voice Sidecar (voice/server.py).
+"""Pure-Python unit tests for Live Agent Voice Sidecar (voice/server.py).
 
 Designed to run with the Python standard library only — no FastAPI, NumPy,
 faster-whisper, kokoro-onnx, or vieneu packages are required.
@@ -115,7 +115,7 @@ class TestLanguageRouting(unittest.TestCase):
             "Hôm nay mình refactor codebase và deploy API lên production.",
             "Fix bug ở hàm parse_json giúp mình với.",
             "Pull request này đã pass CI trên Windows chưa?",
-            "Mình đang dùng TempLLM để summarize tài liệu C++20.",
+            "Mình đang dùng Live Agent để summarize tài liệu C++20.",
         ]
         for text in samples:
             with self.subTest(text=text):
@@ -281,9 +281,13 @@ class TestSchemasAndHelpers(unittest.TestCase):
         self.assertEqual(server.infer_kokoro_lang(""), "en-us")
 
     def test_cli_arg_parsing(self) -> None:
-        defaults = server.parse_args([])
+        with mock.patch.dict(os.environ, {"VOICE_PORT": "31712"}):
+            self.assertEqual(server.parse_args([]).port, 31712)
+            self.assertEqual(server.parse_args(["--port", "31713"]).port, 31713)
+        with mock.patch.dict(os.environ, {"VOICE_PORT": "65536"}):
+            defaults = server.parse_args([])
         self.assertEqual(defaults.host, "127.0.0.1")
-        self.assertEqual(defaults.port, 8765)
+        self.assertEqual(defaults.port, 31700)
         self.assertIsNone(defaults.models_dir)
         self.assertIsNone(defaults.preload_stt)
         self.assertEqual(server.parse_args(["--preload-stt=base"]).preload_stt, "base")
@@ -333,7 +337,7 @@ class TestEngineManagerBehavior(unittest.TestCase):
                     yield mock.Mock(text="xin chào")
                 return segments(), None
 
-        with mock.patch.dict(os.environ, {"TEMPLLM_WHISPER_DEVICE": "cuda"}), \
+        with mock.patch.dict(os.environ, {"LIVE_AGENT_WHISPER_DEVICE": "cuda"}), \
              mock.patch.dict(sys.modules, {"faster_whisper": mock.Mock(WhisperModel=Decoder)}):
             manager = server.VoiceEngineManager()
             wav = server.encode_pcm16_wav([0.1] * 1600, 16000)
@@ -402,14 +406,14 @@ class TestEngineManagerBehavior(unittest.TestCase):
         manager._vieneu_engine = FakeVieneu()
 
         en_payload = server.SpeechRequestPayload.from_dict(
-            {"model": "auto", "input": "Hello TempLLM", "voice": "auto"}
+            {"model": "auto", "input": "Hello Live Agent", "voice": "auto"}
         )
         en_wav, en_engine = manager.synthesize_speech(en_payload)
         self.assertEqual(en_engine, "kokoro")
         self.assertTrue(en_wav.startswith(b"RIFF"))
 
         vi_payload = server.SpeechRequestPayload.from_dict(
-            {"model": "auto", "input": "Xin chào TempLLM, chạy test nhé!", "voice": "default_vn"}
+            {"model": "auto", "input": "Xin chào Live Agent, chạy test nhé!", "voice": "default_vn"}
         )
         vi_wav, vi_engine = manager.synthesize_speech(vi_payload)
         self.assertEqual(vi_engine, "vieneu")
@@ -427,8 +431,8 @@ class TestEngineManagerBehavior(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=False), \
              mock.patch.dict(sys.modules, {"vieneu": mock.Mock(Vieneu=fake_vieneu)}), \
              mock.patch.object(server, "_resolve_hf_cached_dir", return_value="C:/cached/nano"):
-            os.environ.pop("TEMPLLM_VIENEU_MODE", None)
-            os.environ.pop("TEMPLLM_VIENEU_STEPS", None)
+            os.environ.pop("LIVE_AGENT_VIENEU_MODE", None)
+            os.environ.pop("LIVE_AGENT_VIENEU_STEPS", None)
             manager = server.VoiceEngineManager(models_dir=VOICE_DIR / "models")
             manager.get_vieneu_engine()
 
@@ -458,7 +462,7 @@ class TestEngineManagerBehavior(unittest.TestCase):
         wav = server.encode_pcm16_wav([0.1] * 1600, 16000)
 
         with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("TEMPLLM_WHISPER_ALLOWED_LANGUAGES", None)
+            os.environ.pop("LIVE_AGENT_WHISPER_ALLOWED_LANGUAGES", None)
             result = manager.transcribe_audio(wav, model="small", language=None)
 
         self.assertEqual(seen_languages, ["vi"])

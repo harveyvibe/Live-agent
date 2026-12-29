@@ -2,46 +2,14 @@
 
 #include "core/result.hpp"
 
-#include <chrono>
 #include <cstddef>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
-#include <variant>
+#include <string_view>
 #include <vector>
 
 namespace templlm::core {
-
-enum class QuickAction { Explain, Summarize, Refine };
-
-struct IntentQuickAction {
-  QuickAction action = QuickAction::Explain;
-  bool operator==(const IntentQuickAction& other) const = default;
-};
-
-struct IntentCustom {
-  std::string instruction;
-  bool operator==(const IntentCustom& other) const = default;
-};
-
-struct IntentResearch {
-  std::string instruction;
-  bool operator==(const IntentResearch& other) const = default;
-};
-
-using PromptIntent = std::variant<IntentQuickAction, IntentCustom, IntentResearch>;
-
-struct PromptContext {
-  std::optional<std::string> application_name;
-  std::optional<std::string> window_title;
-};
-
-struct PromptRequest {
-  std::optional<std::string> selected_text;
-  bool has_image = false;
-  PromptIntent intent = IntentQuickAction{QuickAction::Explain};
-  std::optional<PromptContext> context;
-};
 
 enum class ChatRole { System, User, Assistant, Tool };
 
@@ -67,18 +35,6 @@ struct ChatMessage {
   [[nodiscard]] std::size_t context_bytes() const;
   bool operator==(const ChatMessage& other) const = default;
 };
-
-enum class WebSearchState { Disabled, Enabled, Unavailable };
-
-[[nodiscard]] std::string format_utc_rfc3339(std::chrono::system_clock::time_point tp);
-[[nodiscard]] std::string format_local_rfc3339(std::chrono::system_clock::time_point tp);
-[[nodiscard]] std::string
-current_clock_context(std::chrono::system_clock::time_point now = std::chrono::system_clock::now());
-
-// Refreshes the runtime system message at index 1 so settings/model switches update active chats.
-void set_web_search_context(std::vector<ChatMessage>& messages, WebSearchState state);
-
-[[nodiscard]] Result<std::vector<ChatMessage>> build_prompt(const PromptRequest& request);
 
 // Builds a minimal-token incognito voice conversation prompt with optional custom persona and
 // on-demand skills catalog (0 extra tokens when skills_catalog is empty).

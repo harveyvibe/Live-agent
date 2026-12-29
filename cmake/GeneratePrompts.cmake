@@ -10,23 +10,7 @@ if(NOT DEFINED PROMPT_OUTPUT_FILE)
 endif()
 
 set(PROMPT_ENTRIES
-  "ASSISTANT:assistant.md"
-  "RUNTIME_CONTEXT:runtime-context.md"
-  "CLOCK:clock.md"
-  "SEARCH_ENABLED:capabilities/search-enabled.md"
-  "SEARCH_DISABLED:capabilities/search-disabled.md"
-  "SEARCH_UNAVAILABLE:capabilities/search-unavailable.md"
-  "ATTACHED_FILES:attached-files.md"
-  "TOOL_LOOP:tool-loop.md"
-  "WEB_EVIDENCE:web-evidence.md"
-  "FRESHNESS:freshness.md"
-  "RETRIEVAL_NOTE:retrieval-note.md"
   "OCR:ocr.md"
-  "EXPLAIN_TEXT:actions/explain-text.md"
-  "EXPLAIN_IMAGE:actions/explain-image.md"
-  "SUMMARIZE:actions/summarize.md"
-  "REFINE:actions/refine.md"
-  "RESEARCH:actions/research.md"
   "VOICE:voice.md"
 )
 

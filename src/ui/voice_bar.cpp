@@ -25,7 +25,7 @@
 namespace templlm::ui {
 namespace {
 
-constexpr const wchar_t* kVoiceBarClass = L"TempLLMVoiceBarClass";
+constexpr const wchar_t* kVoiceBarClass = L"LiveAgentVoiceBarClass";
 constexpr UINT_PTR kAnimTimerId = 1;
 constexpr UINT kAnimIntervalMs = 33;
 constexpr int kBaseWidth = 380;
@@ -157,7 +157,7 @@ bool VoiceBar::create(HICON app_icon, const core::SettingsSnapshot& initial_sett
   const int h = static_cast<int>(kBaseHeight * scale_factor_);
 
   hwnd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED, kVoiceBarClass,
-                          L"TempLLM Voice", WS_POPUP, 0, 0, w, h, nullptr, nullptr,
+                          L"Live Agent Voice", WS_POPUP, 0, 0, w, h, nullptr, nullptr,
                           GetModuleHandleW(nullptr), this);
   if (!hwnd_)
     return false;

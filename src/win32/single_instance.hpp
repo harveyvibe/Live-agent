@@ -8,7 +8,7 @@ namespace templlm::win32 {
 // predate this class's takeover understand it too.
 inline constexpr UINT kQuitCommand = 2006;
 
-// Keeps one TempLLM running per sign-in session, without ever leaving the user with none: a
+// Keeps one LiveAgent running per sign-in session, without ever leaving the user with none: a
 // running copy that hangs, or that is a different build, gives way to the one just launched.
 class SingleInstanceGuard {
 public:

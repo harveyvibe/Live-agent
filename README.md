@@ -1,190 +1,38 @@
-<img src="assets/icon.svg" width="64" height="64" alt="TempLLM icon">
+# Live Agent
 
-# TempLLM (Native C++20)
+Live Agent is a native Windows voice assistant for Vietnamese and English conversations.
+Speak to the floating bar, interrupt a reply, or share your screen for a question about the active window.
+For text chat, selected text, attachments and screenshots, use [TempLLM](https://github.com/harveyvibe/tmp-LLM).
 
-Trợ lý AI **C++20 native cho Windows** — không cần Node.js, WebView2 hay Rust runtime. TempLLM kết nối với Antigravity CLI, Ollama cục bộ hoặc bất kỳ API tương thích OpenAI nào để giải thích, tóm tắt, tinh chỉnh văn bản được chọn, đọc ảnh chụp màn hình/vùng chọn bằng OCR, đính kèm tệp, trò chuyện giọng nói và nghiên cứu web an toàn ngay trong cửa sổ popup nhẹ của Win32.
+## Run on Windows 10 or 11
 
-A lightweight **native C++20 Windows** AI assistant with zero Node.js, WebView2, or Rust runtime dependencies. TempLLM connects to Antigravity CLI, a local Ollama server, or any OpenAI-compatible API to explain, summarize, and refine selected text, run OCR on screen/region/window captures, inspect attached files, hold voice conversations, and perform SSRF-safe web research from a DWM-themed Win32 popup.
+1. Extract the portable ZIP or install Live Agent. For a source checkout, build the app first.
+2. Install Python 3.10+ and [Ollama](https://ollama.com). In PowerShell, run these commands from the extracted folder, installation directory or source checkout.
 
----
+~~~powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup-voice.ps1
+ollama pull gemma4:e2b-it-qat
+~~~
 
-## Feature Parity Matrix / Ma trận tính năng
+3. Launch `LiveAgent.exe` and review **General** and **Voice** before saving. The first voice session downloads missing speech models. Use **Settings** in the tray menu to change the backend later.
+4. Press **Ctrl+Alt+V** or choose **Voice Chat** from the tray. Speak, then pause for an answer. Press the shortcut again to interrupt. With the bar focused, **S** switches screen sharing on or off and **Esc** ends the session. Use `--background` to start in the tray.
 
-| Area / Nhóm | Capabilities / Tính năng | Status |
-| --- | --- | --- |
-| **Popup & Quick Actions** | Win32 popup with DWM dark/light theme, Markdown tables with column alignment, streaming responses, Explain / Summarize / Refine / Custom / Research intents | Implemented |
-| **Text Capture & Replacement** | Selection capture (UIA / IAccessible / Clipboard fallback) and one-use selection replacement | Implemented |
-| **Screen & Region Capture** | Full-screen, region overlay, and window picker capture via GDI+ | Implemented |
-| **OCR** | Windows OCR bridge (default) and Ollama vision OCR (`glm-ocr:latest`) with repetition loop guard | Implemented |
-| **Multi-turn Chat & Files** | Bounded conversation history (24 turns / 24 KB) and attached text files (up to 5 files, 512 KB each, 2 MB total) | Implemented |
-| **Web Research & Reader** | You.com free MCP / keyed REST search + SSRF-safe DNS-pinned HTML-to-Markdown webpage reader | Implemented |
-| **Agent Tool Loop** | Bounded tool calling (`web_search`, `read_webpage`, `read_attached_file`, max 12 steps) | Implemented |
-| **Voice Chat (Hands-free)** | Dedicated minimal translucent floating pill (`Ctrl+Alt+V`) with live audio waveform, VAD auto-listen, streaming sentence-by-sentence TTS, instant barge-in, and pluggable OpenAI-compatible STT/TTS (`faster-whisper` + `VieNeu-TTS v3 Turbo` VI + `Kokoro` EN) | Implemented |
-| **On-Demand Skills** | Standard `.agents/skills/<name>/SKILL.md` discovery under `%APPDATA%\TempLLM\skills` (0 tokens when empty; read-only skill access when populated) | Implemented |
-| **Live Voice & Screen Sharing** | On-device Vietnamese and English conversation (Zipformer/Parakeet STT + `gemma4:e2b-it-qat` + Piper TTS) that prepares its answer while you pause; optional screen sharing from the voice bar (`S`), off by default, which gives the model the text of the window you look at and what the mouse points at | Implemented |
-| **Prompt Templates** | 18 embedded Markdown prompt templates under `prompts/` compiled into `embedded_prompts.hpp` (including natural spoken Voice persona) | Implemented |
-| **Security & Persistence** | Atomic `settings.json` writes; optional API keys stored only in Windows Credential Manager (`TempLLM/You.com`, `TempLLM/OpenAiApiKey`, `TempLLM/VoiceApiKey`) | Implemented |
-| **Desktop Integration** | System tray icon, configurable global hotkeys, single-instance guard, optional sign-in autostart | Implemented |
-| **CLI & CI Verification** | Headless `--version` and `--smoke-test` flags, `doctest` suites, Windows-only CI/CD, Auto-PR workflow, NSIS & portable ZIP | Implemented |
+## Privacy and configuration
 
----
+Screen sharing starts off. When enabled, the assistant can send window text, the pointer target and a screenshot to the selected model. Live mode tries the local Ollama model first. If it cannot load, the app can fall back to the backend selected in General, initially Antigravity CLI. Choose a local Ollama backend there too if you want to keep requests local. Remote speech endpoints receive audio or reply text.
 
-## Default Keyboard Shortcuts / Phím tắt mặc định
+Live Agent uses its own `%APPDATA%\com.liveagent.app\settings.json`, `skills` folder, startup entry and Windows Credential Manager keys. It does not import TempLLM credentials. Both apps can run together. Exit a pre-split TempLLM build first if it still owns **Ctrl+Alt+V**.
 
-In the prompt box, press `Ctrl+Z` to undo or `Ctrl+Y` to redo edits.
+The local speech server uses `http://127.0.0.1:31700/v1`. Set `VOICE_PORT` before first launch to override the default. Saved STT and TTS URLs take precedence. See the [voice setup guide](voice/README.md) for alternative engines and the [architecture notes](docs/architecture.md) for implementation details.
 
-The popup shows image generation progress when Antigravity calls `generate_image`.
-Replies can display embedded images, images from the agent's workspace or output directory,
-and Markdown images downloaded automatically from public HTTPS hosts.
-Click an image to enlarge it. Use the mouse wheel or `+` and `-` to zoom, drag to pan,
-and press `0` to fit the image to the window. Press `Ctrl+S` to save the original file
-or `Esc` to close the viewer.
-Right-click an image in the chat or viewer to copy it at full resolution or save the original file.
+## Build and test
 
-The global shortcuts below can be customized or cleared (disabled) in Settings (`src/core/settings.hpp`).
+Use CMake, Ninja and MinGW-w64 UCRT64 with clang-format. A Visual Studio x64 tools prompt can use the `windows-msvc-release` preset instead.
 
-| Action / Tác vụ | Default Shortcut |
-| --- | --- |
-| Open popup / Mở cửa sổ popup | `Ctrl+Shift+Space` |
-| Voice chat (floating bar) / Trò chuyện giọng nói | `Ctrl+Alt+V` |
-| Summarize / Tóm tắt văn bản chọn | `Ctrl+Shift+S` |
-| Explain / Giải thích văn bản chọn | `Ctrl+Shift+E` |
-| Refine / Tinh chỉnh văn bản chọn | `Ctrl+Shift+R` |
-| Capture screen / Chụp toàn màn hình | `Ctrl+Shift+I` |
-| Capture region / Chụp vùng chọn | `Ctrl+Shift+G` |
+~~~powershell
+powershell -ExecutionPolicy Bypass -File scripts\ci.ps1 -Preset windows-mingw-release
+.\voice\.venv\Scripts\python.exe -m unittest discover -s voice
+.\build\windows-mingw-release\LiveAgent.exe
+~~~
 
----
-
-## Requirements / Yêu cầu
-
-### Runtime
-- **Windows 10 / 11 (x64)** (`_WIN32_WINNT=0x0A00`).
-- **Antigravity CLI** (`agy`), signed in. This is the default backend: chat, screenshots and attached files are sent to Google. Accounts signed in through T3 Code are picked up automatically; set `antigravityDir` in `settings.json` to pin one, or `TEMPLLM_AGY` to point at another executable.
-- *(Alternative backend, Settings > General)* **[Ollama](https://ollama.com)** running locally (default: `http://localhost:11434`). You can override the selected model via the `TEMPLLM_OLLAMA_MODEL` environment variable.
-- *(Alternative backend, Settings > General)* **OpenAI-Compatible API**: connect any server implementing `GET /models` and `POST /chat/completions` (streaming SSE or JSON, including OpenAI, OpenRouter, LM Studio, vLLM, llama.cpp, or custom local adapters), with optional API key stored in Windows Credential Manager (`TempLLM/OpenAiApiKey`).
-- *(Optional)* **You.com API key** for keyed REST search (`https://ydc-index.io/v1/search`), stored securely in Windows Credential Manager. Without a key, TempLLM uses the free You.com MCP endpoint (`https://api.you.com/mcp?profile=free`).
-- *(Optional, for Voice Chat)* **Python 3.10+** for the local open-source voice sidecar (`scripts/setup-voice.ps1`), or any OpenAI-compatible `/v1/audio/transcriptions` and `/v1/audio/speech` server configured in **Settings > Voice**. See [`voice/README.md`](voice/README.md).
-- *(Optional, for live voice)* Run `ollama pull gemma4:e2b-it-qat` (about 4 GB). A GPU with 4 GB of VRAM is enough. Live mode understands Vietnamese and English; turn it off in **Settings > Voice** for other languages.
-
-### Build Tools
-- **CMake 3.20+** and **Ninja**
-- **MinGW-w64 UCRT64** (recommended default: `C:\msys64\ucrt64\bin`) **or** **MSVC x64** (Visual Studio Build Tools / VS 2022)
-- *(Optional)* **NSIS 3** (`makensis`) for building the per-user setup installer (`packaging/installer.nsi`)
-- *(Optional)* **clang-format** and **cppcheck** for formatting and static analysis
-
----
-
-## Build, Run & Test / Biên dịch, chạy và kiểm thử
-
-### MinGW-w64 UCRT64 (Windows)
-
-Make sure MSYS2 UCRT64 is ahead of any legacy 32-bit MinGW on `PATH`:
-
-```powershell
-$env:PATH = "C:\msys64\ucrt64\bin;$env:PATH"
-cmake --preset windows-mingw-release
-cmake --build --preset windows-mingw-release
-ctest --preset windows-mingw-release --output-on-failure
-```
-
-Use `windows-mingw-debug` for debug builds (`TEMPLLM_WARNINGS_AS_ERRORS=OFF`).
-
-### MSVC x64 (Windows)
-
-Run from a **x64 Native Tools Command Prompt** (or after invoking `ilammy/msvc-dev-cmd`):
-
-```powershell
-cmake --preset windows-msvc-release
-cmake --build --preset windows-msvc-release
-ctest --preset windows-msvc-release --output-on-failure
-```
-
-Use `windows-msvc-debug` for debug builds.
-
-### Running & Smoke Checks
-
-```powershell
-# Launch the desktop tray app
-.\build\windows-mingw-release\TempLLM.exe
-
-# Close the running copy, whichever version it is
-.\build\windows-mingw-release\TempLLM.exe --quit
-
-# Run beside the installed app instead of replacing it
-$env:TEMPLLM_INSTANCE = "dev"; .\build\windows-mingw-release\TempLLM.exe
-
-# Headless verification
-.\build\windows-mingw-release\TempLLM.exe --version
-.\build\windows-mingw-release\TempLLM.exe --smoke-test
-```
-
----
-
-## Automated PR & Superpowers Workflow / Quy trình PR tự động (Windows Only)
-
-Repo tích hợp bộ skill **`obra/superpowers`** đã cắt gọn **chỉ giữ phần dùng trên Windows + Antigravity** trong [`.agents/skills/`](.agents/skills/) (đã loại bỏ hoàn toàn `.sh`, `.ts`, hook/plugin IDE khác và tài liệu không liên quan):
-
-- `using-superpowers` (chỉ giữ `references/antigravity-tools.md`), `using-git-worktrees`, `finishing-a-development-branch`, `verification-before-completion`, `requesting-code-review`, `receiving-code-review`, `test-driven-development`, `systematic-debugging`, `writing-plans`, `executing-plans`, `dispatching-parallel-agents`.
-- **`pr-workflow`** ([`.agents/skills/pr-workflow/SKILL.md`](.agents/skills/pr-workflow/SKILL.md)): quy trình PR tự động dành riêng cho repo C++20 này trên PowerShell.
-
-### Mở PR tự động (local PowerShell)
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\open-pr.ps1
-```
-
-Hỗ trợ `-Base <branch>`, `-Title "<title>"`, `-Preset windows-mingw-release`, `-SkipVerify`, `-Draft`.
-
-### Mở PR tự động (GitHub Actions)
-
-Khi push nhánh `feat/**`, `feature/**`, `fix/**`, `chore/**`, `refactor/**`, hoặc `docs/**`, [`.github/workflows/auto-pr.yml`](.github/workflows/auto-pr.yml) chạy trên `windows-latest` (`pwsh`) và tự tạo PR theo [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md).
-
-> **Lưu ý cấu hình GitHub:** Bật *Settings > Actions > General > Workflow permissions > Allow GitHub Actions to create and approve pull requests*.
-
----
-
-## CI/CD Pipeline / Quy trình CI/CD (Windows Only)
-
-### Local Reproducible CI (`scripts/ci.ps1`)
-
-Runs 6 stages with timing and colored status output (auto-prepends `C:\msys64\ucrt64\bin` for `windows-mingw*` presets):
-
-1. Format check (`clang-format --dry-run --Werror`)
-2. Prompt (18 files) & `VERSION` / `CHANGELOG.md` consistency check
-3. CMake configure + build
-4. CTest full suite
-5. Headless smoke checks (`--version`, `--smoke-test`)
-6. Portable ZIP packaging (`dist/TempLLM-v<VERSION>-win64-portable.zip` + `dist/SHA256SUMS.txt`)
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\ci.ps1
-powershell -ExecutionPolicy Bypass -File scripts\ci.ps1 -Preset windows-msvc-release -SkipFormat
-```
-
-### GitHub Actions (100% `windows-latest` / `pwsh`)
-
-- **[`.github/workflows/ci.yml`](.github/workflows/ci.yml)**: Runs on push (`main`/`master`/`feat/**`/`feature/**`/`fix/**`/`chore/**`/`refactor/**`/`docs/**`), pull requests, and manual dispatch:
-  - `lint-and-format` (`windows-latest` + MSYS2 UCRT64: `clang-format`, `VERSION` semver, 17 prompt files, `CHANGELOG.md` heading, `cppcheck` on `src/core/`)
-  - `build-windows-msvc` (`windows-latest` matrix: `debug`, `release`; uploads release `TempLLM.exe` artifact)
-  - `build-windows-mingw` (`windows-latest` MSYS2 UCRT64: runs `scripts/ci.ps1 -Preset windows-mingw-release -SkipFormat`)
-- **[`.github/workflows/auto-pr.yml`](.github/workflows/auto-pr.yml)**: Runs on feature/fix/chore/refactor/docs branch pushes (`windows-latest`, `pwsh`) and creates a PR automatically if none exists.
-- **[`.github/workflows/release.yml`](.github/workflows/release.yml)**: Runs on `v*` tags (and manual dispatch):
-  - Validates tag matches `VERSION` and `CHANGELOG.md` contains `## v<VERSION>`
-  - Builds, tests, and smoke-checks `windows-msvc-release`
-  - Packages `TempLLM-v<VERSION>-win64-portable.zip`, builds `TempLLM-v<VERSION>-win64-setup.exe` via NSIS (`packaging/installer.nsi`), generates `SHA256SUMS.txt`, and publishes a GitHub Release
-
----
-
-## Architecture / Kiến trúc
-
-TempLLM is organized into three strict layers: cross-platform core logic (`templlm_core`), the native Windows platform adapter (`templlm_win32`), and the lightweight Win32 UI (`src/ui/` compiled into `TempLLM.exe`).
-
-See **[`docs/architecture.md`](docs/architecture.md)** for the dependency diagram, full module breakdown, SSRF/credential security notes, and CI/CD details.
-
----
-
-## Documentation & License
-
-- Architecture: [`docs/architecture.md`](docs/architecture.md)
-- Changelog: [`CHANGELOG.md`](CHANGELOG.md)
-- License: [MIT](LICENSE)
+The Windows verification script checks formatting, prompts, the build, CTest, headless startup and the portable ZIP in `dist`. The ZIP includes the speech server and its setup script. Python packages and model weights stay on your computer.

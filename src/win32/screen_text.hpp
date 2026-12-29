@@ -7,7 +7,7 @@
 namespace templlm::win32 {
 
 // The text of the window the user is looking at: the one under the mouse pointer, or the topmost
-// one when the pointer rests on TempLLM itself.
+// one when the pointer rests on LiveAgent itself.
 struct ScreenText {
   std::string window; // title; may be empty
   std::string text;   // one screen line per line; empty when nothing could be read

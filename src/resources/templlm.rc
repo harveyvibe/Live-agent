@@ -40,13 +40,13 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName",      "TempLLM Contributors\0"
-      VALUE "FileDescription",  "TempLLM - Local AI for the text on your screen\0"
+      VALUE "CompanyName",      "LiveAgent Contributors\0"
+      VALUE "FileDescription",  "LiveAgent - Voice assistant with optional screen sharing\0"
       VALUE "FileVersion",      TEMPLLM_RC_VER_TEXT
-      VALUE "InternalName",     "TempLLM\0"
+      VALUE "InternalName",     "LiveAgent\0"
       VALUE "LegalCopyright",   "MIT License\0"
-      VALUE "OriginalFilename", "TempLLM.exe\0"
-      VALUE "ProductName",      "TempLLM\0"
+      VALUE "OriginalFilename", "LiveAgent.exe\0"
+      VALUE "ProductName",      "Live Agent\0"
       VALUE "ProductVersion",   TEMPLLM_RC_VER_TEXT
     END
   END

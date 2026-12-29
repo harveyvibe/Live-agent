@@ -1,6 +1,5 @@
 #include "core/base64.hpp"
 #include "core/settings.hpp"
-#include "ui/reply_images.hpp"
 
 #include "win32/hotkeys.hpp"
 #include "win32/ollama_provider.hpp"
@@ -8,8 +7,6 @@
 #include "win32/pointer_target.hpp"
 #include "win32/screen_capture.hpp"
 #include "win32/screen_share.hpp"
-#include "win32/selection_capture.hpp"
-#include "win32/selection_replacement.hpp"
 #include "win32/settings_store.hpp"
 #include "win32/voice_turn.hpp"
 #include "win32/win_utils.hpp"
@@ -281,68 +278,7 @@ TEST_CASE("win32 GDI+ resize, PNG encode, and Base64 round-trip") {
   CHECK(decoded.value() == png.value());
 }
 
-TEST_CASE("Reply images decode PNGs and reject invalid or out-of-scope sources") {
-  templlm::win32::GdiPlusSession session;
-  REQUIRE(session.ok());
-  templlm::win32::WinHttpClient http;
-  templlm::core::CancellationToken cancel;
-  const auto png = templlm::win32::encode_png_bytes(make_solid_image(120, 64, 40, 50, 60));
-  REQUIRE(png.is_ok());
-  const auto data = templlm::core::base64::encode(png.value());
-  std::string text = "![result](data:image/png;base64," + data +
-                     ")\n"
-                     "![broken](data:image/png;base64,AAAA)\n"
-                     "![private](https://127.0.0.1/image.png)";
-  const auto images = templlm::ui::load_reply_images(text, http, cancel, {});
-  CHECK(text.find("base64") == std::string::npos);
-  REQUIRE(images.size() == 3);
-  CHECK(images.at("reply-image:0") != nullptr);
-  CHECK(images.at("reply-image:1") == nullptr);
-  CHECK(images.at("https://127.0.0.1/image.png") == nullptr);
-
-  const auto dir = std::filesystem::temp_directory_path() /
-                   ("templlm-reply-" + std::to_string(GetCurrentProcessId()));
-  std::filesystem::create_directories(dir / "allowed");
-  const auto& result = images.at("reply-image:0");
-  REQUIRE(result != nullptr);
-  CHECK(result->extension == L".png");
-  const auto dib = result->clipboard_dib();
-  REQUIRE(dib.size() == sizeof(BITMAPV5HEADER) + 120 * 64 * 4);
-  BITMAPV5HEADER header{};
-  std::memcpy(&header, dib.data(), sizeof(header));
-  CHECK(header.bV5Width == 120);
-  CHECK(header.bV5Height == -64);
-  CHECK(header.bV5BitCount == 32);
-  CHECK(dib[sizeof(header)] == 40);
-  CHECK(dib[sizeof(header) + 1] == 50);
-  CHECK(dib[sizeof(header) + 2] == 60);
-  CHECK(dib.back() == 255);
-  CHECK_FALSE(result->save(dir / "result.exe"));
-  REQUIRE(result->save(dir / "result.png"));
-  {
-    std::ifstream file(dir / "result.png", std::ios::binary);
-    const std::vector<std::uint8_t> saved(std::istreambuf_iterator<char>(file), {});
-    CHECK(saved == png.value());
-  }
-  std::string local = "![result](result.png)";
-  CHECK(templlm::ui::load_reply_images(local, http, cancel, {dir}).at("result.png") != nullptr);
-  const std::filesystem::path relative_root = "relative-" + dir.filename().string();
-  REQUIRE(std::filesystem::create_directory(relative_root));
-  REQUIRE(result->save(relative_root / "result.png"));
-  CHECK(templlm::ui::load_reply_images(local, http, cancel, {relative_root}).at("result.png") !=
-        nullptr);
-  std::filesystem::remove(relative_root / "result.png");
-  std::filesystem::remove(relative_root);
-  local = "![outside](../result.png)";
-  CHECK(
-      templlm::ui::load_reply_images(local, http, cancel, {dir / "allowed"}).at("../result.png") ==
-      nullptr);
-  std::filesystem::remove(dir / "result.png");
-  std::filesystem::remove(dir / "allowed");
-  std::filesystem::remove(dir);
-}
-
-TEST_CASE("win32 OCR image preparation geometry matches TempLLM limits") {
+TEST_CASE("win32 OCR image preparation geometry matches LiveAgent limits") {
   auto tiny = make_solid_image(100, 24, 255, 255, 255);
   auto tiny_prep = templlm::win32::prepare_ocr_image(tiny, 2048);
   REQUIRE(tiny_prep.is_ok());
@@ -354,23 +290,6 @@ TEST_CASE("win32 OCR image preparation geometry matches TempLLM limits") {
   REQUIRE(large_prep.is_ok());
   CHECK(large_prep.value().width == 2048);
   CHECK(large_prep.value().height == 1152);
-}
-
-TEST_CASE("win32 selection normalization and replacement validation") {
-  auto [norm, trunc] = templlm::win32::normalize_selection_text("Hello world");
-  CHECK(norm == "Hello world");
-  CHECK(!trunc);
-
-  const std::string huge(20005, 'a');
-  auto [norm_huge, trunc_huge] = templlm::win32::normalize_selection_text(huge);
-  CHECK(norm_huge.size() == templlm::win32::kMaxSelectionChars);
-  CHECK(trunc_huge);
-
-  CHECK(templlm::win32::validate_replacement_text("Valid\nline 2").is_ok());
-  CHECK(templlm::win32::validate_replacement_text("   ").is_err());
-  CHECK(templlm::win32::validate_replacement_text(std::string("bad\0text", 8)).is_err());
-  CHECK(templlm::win32::validate_replacement_text(std::string(32001, 'x')).is_err());
-  CHECK(templlm::win32::to_windows_crlf("a\nb\r\nc\rd") == "a\r\nb\r\nc\r\nd");
 }
 
 TEST_CASE("win32 WinHttpClient and OllamaProvider loopback integration") {

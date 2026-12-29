@@ -26,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
-LOGGER = logging.getLogger("templlm.voice")
+LOGGER = logging.getLogger("liveagent.voice")
 
 _RELEASES = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
 STT_DIR = "sherpa-onnx-zipformer-vi-int8-2025-04-20"

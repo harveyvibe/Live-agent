@@ -10,9 +10,9 @@
 namespace templlm::win32 {
 namespace {
 
-constexpr const wchar_t* kTargetName = L"TempLLM/You.com";
-constexpr const wchar_t* kVoiceTargetName = L"TempLLM/VoiceApiKey";
-constexpr const wchar_t* kOpenAiTargetName = L"TempLLM/OpenAiApiKey";
+constexpr const wchar_t* kTargetName = L"LiveAgent/You.com";
+constexpr const wchar_t* kVoiceTargetName = L"LiveAgent/VoiceApiKey";
+constexpr const wchar_t* kOpenAiTargetName = L"LiveAgent/OpenAiApiKey";
 
 core::Result<std::optional<std::string>> read_cred_key(const wchar_t* target_name,
                                                        const char* label) {

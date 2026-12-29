@@ -48,14 +48,8 @@ core::Result<std::vector<std::string>> HotkeyManager::apply(HWND target_window,
   hwnd_ = target_window;
 
   const auto& sc = norm.value();
-  const std::array<RegisteredHotkey, 7> items = {{
-      {kHotkeyOpenPopup, "Open popup", sc.open_popup},
+  const std::array<RegisteredHotkey, 1> items = {{
       {kHotkeyVoiceChat, "Voice chat", sc.voice_chat},
-      {kHotkeySummarize, "Summarize", sc.summarize},
-      {kHotkeyExplain, "Explain", sc.explain},
-      {kHotkeyRefine, "Refine", sc.refine},
-      {kHotkeyCaptureScreen, "Capture screen", sc.capture_screen},
-      {kHotkeyCaptureRegion, "Capture region", sc.capture_region},
   }};
 
   std::vector<std::string> warnings;

@@ -1,4 +1,4 @@
-# TempLLM Voice Sidecar dependencies (CPU ONNX, torch-free)
+# Live Agent Voice Sidecar dependencies (CPU ONNX, torch-free)
 # Install via: powershell -ExecutionPolicy Bypass -File scripts\setup-voice.ps1
 
 # HTTP API server

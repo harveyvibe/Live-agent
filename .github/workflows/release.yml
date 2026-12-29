@@ -58,7 +58,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $version = "${{ steps.meta.outputs.version }}"
-          $exe = Join-Path (Get-Location) "build\windows-msvc-release\TempLLM.exe"
+          $exe = Join-Path (Get-Location) "build\windows-msvc-release\LiveAgent.exe"
 
           function Invoke-HeadlessExe {
             param([string]$FilePath, [string]$Argument)
@@ -79,8 +79,8 @@ jobs:
 
           $verOut = (Invoke-HeadlessExe -FilePath $exe -Argument "--version").Trim()
           Write-Host "version output: $verOut"
-          if ($verOut -ne "TempLLM $version") {
-            throw "Expected 'TempLLM $version', got '$verOut'"
+          if ($verOut -ne "LiveAgent $version") {
+            throw "Expected 'LiveAgent $version', got '$verOut'"
           }
 
           $smokeOut = (Invoke-HeadlessExe -FilePath $exe -Argument "--smoke-test").Trim()
@@ -94,7 +94,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $version = "${{ steps.meta.outputs.version }}"
-          .\scripts\package-portable.ps1 -ExePath "build\windows-msvc-release\TempLLM.exe" -Version $version
+          .\scripts\package-portable.ps1 -ExePath "build\windows-msvc-release\LiveAgent.exe" -Version $version
 
       - name: Ensure NSIS is available
         shell: pwsh
@@ -121,7 +121,7 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           $version = "${{ steps.meta.outputs.version }}"
-          makensis /NOCD "/DAPP_VERSION=$version" "/DEXE_PATH=build/windows-msvc-release/TempLLM.exe" "/DOUT_FILE=dist/TempLLM-v$version-win64-setup.exe" packaging/installer.nsi
+          makensis /NOCD "/DAPP_VERSION=$version" "/DEXE_PATH=$PWD\build\windows-msvc-release\LiveAgent.exe" "/DOUT_FILE=$PWD\dist\LiveAgent-v$version-win64-setup.exe" "$PWD\packaging\installer.nsi"
           if ($LASTEXITCODE -ne 0) {
             throw "makensis failed with exit code $LASTEXITCODE."
           }
@@ -133,8 +133,8 @@ jobs:
           $version = "${{ steps.meta.outputs.version }}"
           $distDir = Join-Path (Get-Location) "dist"
           $artifacts = @(
-            "TempLLM-v$version-win64-portable.zip",
-            "TempLLM-v$version-win64-setup.exe"
+            "LiveAgent-v$version-win64-portable.zip",
+            "LiveAgent-v$version-win64-setup.exe"
           )
           $lines = foreach ($name in $artifacts) {
             $full = Join-Path $distDir $name
@@ -153,10 +153,10 @@ jobs:
       - name: Upload dist artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: templlm-release-v${{ steps.meta.outputs.version }}
+          name: live-agent-release-v${{ steps.meta.outputs.version }}
           path: |
-            dist/TempLLM-v${{ steps.meta.outputs.version }}-win64-portable.zip
-            dist/TempLLM-v${{ steps.meta.outputs.version }}-win64-setup.exe
+            dist/LiveAgent-v${{ steps.meta.outputs.version }}-win64-portable.zip
+            dist/LiveAgent-v${{ steps.meta.outputs.version }}-win64-setup.exe
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
@@ -166,6 +166,6 @@ jobs:
         with:
           generate_release_notes: true
           files: |
-            dist/TempLLM-v${{ steps.meta.outputs.version }}-win64-portable.zip
-            dist/TempLLM-v${{ steps.meta.outputs.version }}-win64-setup.exe
+            dist/LiveAgent-v${{ steps.meta.outputs.version }}-win64-portable.zip
+            dist/LiveAgent-v${{ steps.meta.outputs.version }}-win64-setup.exe
             dist/SHA256SUMS.txt

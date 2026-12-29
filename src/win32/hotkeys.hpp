@@ -11,12 +11,6 @@
 namespace templlm::win32 {
 
 enum HotkeyId : int {
-  kHotkeyOpenPopup = 1,
-  kHotkeySummarize = 2,
-  kHotkeyExplain = 3,
-  kHotkeyRefine = 4,
-  kHotkeyCaptureScreen = 5,
-  kHotkeyCaptureRegion = 6,
   kHotkeyVoiceChat = 7,
 };
 

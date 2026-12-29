@@ -2,6 +2,7 @@
 
 #include "core/http_client.hpp"
 #include "core/result.hpp"
+#include "core/voice.hpp"
 
 #include "win32/win_utils.hpp"
 
@@ -17,14 +18,14 @@
 namespace templlm::win32 {
 
 struct VoiceSidecarOptions {
-  std::string base_url = "http://127.0.0.1:8765/v1";
+  std::string base_url = core::default_voice_base_url();
   std::string python_path;
   std::filesystem::path script_path;
   std::string preload_stt;
 };
 
 // Manages the local Python voice sidecar process (voice/server.py) with a Win32
-// Job Object so the sidecar terminates cleanly whenever TempLLM exits.
+// Job Object so the sidecar terminates cleanly whenever LiveAgent exits.
 class VoiceSidecar {
 public:
   VoiceSidecar() = default;

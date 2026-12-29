@@ -1,25 +1,25 @@
-; TempLLM per-user Windows installer (NSIS Modern UI 2)
+; LiveAgent per-user Windows installer (NSIS Modern UI 2)
 
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 !include "LogicLib.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.12.4"
+  !define APP_VERSION "0.1.0"
 !endif
 
 !ifndef EXE_PATH
-  !define EXE_PATH "${__FILEDIR__}\..\build\windows-msvc-release\TempLLM.exe"
+  !define EXE_PATH "${__FILEDIR__}\..\build\windows-msvc-release\LiveAgent.exe"
 !endif
 
 !ifndef OUT_FILE
-  !define OUT_FILE "${__FILEDIR__}\..\dist\TempLLM-v${APP_VERSION}-win64-setup.exe"
+  !define OUT_FILE "${__FILEDIR__}\..\dist\LiveAgent-v${APP_VERSION}-win64-setup.exe"
 !endif
 
-!define APP_NAME "TempLLM"
-!define APP_PUBLISHER "TempLLM C++ Contributors"
-!define APP_URL "https://github.com/harveyvibe/tmp-LLM"
-!define APP_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\TempLLM"
+!define APP_NAME "LiveAgent"
+!define APP_PUBLISHER "LiveAgent C++ Contributors"
+!define APP_URL "https://github.com/harveyvibe/Live-agent"
+!define APP_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\LiveAgent"
 !define APP_RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 
 Unicode true
@@ -27,7 +27,7 @@ SetCompressor /SOLID lzma
 
 Name "${APP_NAME} ${APP_VERSION}"
 OutFile "${OUT_FILE}"
-InstallDir "$LOCALAPPDATA\TempLLM"
+InstallDir "$LOCALAPPDATA\LiveAgent"
 InstallDirRegKey HKCU "${APP_UNINST_KEY}" "InstallLocation"
 RequestExecutionLevel user
 BrandingText "${APP_NAME} v${APP_VERSION}"
@@ -43,7 +43,7 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 ${APP_PUBLISHER}"
 !define MUI_ICON "${__FILEDIR__}\..\src\resources\templlm.ico"
 !define MUI_UNICON "${__FILEDIR__}\..\src\resources\templlm.ico"
 !define MUI_ABORTWARNING
-!define MUI_FINISHPAGE_RUN "$INSTDIR\TempLLM.exe"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\LiveAgent.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch ${APP_NAME}"
 
 !insertmacro MUI_PAGE_WELCOME
@@ -65,10 +65,10 @@ Section "${APP_NAME} (required)" SecMain
 
   ; A running copy keeps its file locked. The new build knows how to close any version of it.
   InitPluginsDir
-  File "/oname=$PLUGINSDIR\TempLLM.exe" "${EXE_PATH}"
-  ExecWait '"$PLUGINSDIR\TempLLM.exe" --quit'
+  File "/oname=$PLUGINSDIR\LiveAgent.exe" "${EXE_PATH}"
+  ExecWait '"$PLUGINSDIR\LiveAgent.exe" --quit'
 
-  File "/oname=TempLLM.exe" "${EXE_PATH}"
+  File "/oname=LiveAgent.exe" "${EXE_PATH}"
   File "${__FILEDIR__}\..\README.md"
   File "${__FILEDIR__}\..\LICENSE"
   File "${__FILEDIR__}\..\CHANGELOG.md"
@@ -84,15 +84,15 @@ Section "${APP_NAME} (required)" SecMain
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
-  CreateDirectory "$SMPROGRAMS\TempLLM"
-  CreateShortcut "$SMPROGRAMS\TempLLM\TempLLM.lnk" "$INSTDIR\TempLLM.exe" "" "$INSTDIR\TempLLM.exe" 0
-  CreateShortcut "$SMPROGRAMS\TempLLM\Uninstall TempLLM.lnk" "$INSTDIR\Uninstall.exe"
+  CreateDirectory "$SMPROGRAMS\LiveAgent"
+  CreateShortcut "$SMPROGRAMS\LiveAgent\LiveAgent.lnk" "$INSTDIR\LiveAgent.exe" "" "$INSTDIR\LiveAgent.exe" 0
+  CreateShortcut "$SMPROGRAMS\LiveAgent\Uninstall LiveAgent.lnk" "$INSTDIR\Uninstall.exe"
 
   WriteRegStr HKCU "${APP_UNINST_KEY}" "DisplayName" "${APP_NAME}"
   WriteRegStr HKCU "${APP_UNINST_KEY}" "DisplayVersion" "${APP_VERSION}"
   WriteRegStr HKCU "${APP_UNINST_KEY}" "Publisher" "${APP_PUBLISHER}"
   WriteRegStr HKCU "${APP_UNINST_KEY}" "URLInfoAbout" "${APP_URL}"
-  WriteRegStr HKCU "${APP_UNINST_KEY}" "DisplayIcon" "$INSTDIR\TempLLM.exe,0"
+  WriteRegStr HKCU "${APP_UNINST_KEY}" "DisplayIcon" "$INSTDIR\LiveAgent.exe,0"
   WriteRegStr HKCU "${APP_UNINST_KEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "${APP_UNINST_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "${APP_UNINST_KEY}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
@@ -106,16 +106,16 @@ SectionEnd
 
 Section /o "Desktop shortcut" SecDesktop
   SetShellVarContext current
-  CreateShortcut "$DESKTOP\TempLLM.lnk" "$INSTDIR\TempLLM.exe" "" "$INSTDIR\TempLLM.exe" 0
+  CreateShortcut "$DESKTOP\LiveAgent.lnk" "$INSTDIR\LiveAgent.exe" "" "$INSTDIR\LiveAgent.exe" 0
 SectionEnd
 
-Section /o "Launch TempLLM at sign-in" SecAutostart
-  WriteRegStr HKCU "${APP_RUN_KEY}" "${APP_NAME}" '"$INSTDIR\TempLLM.exe" --background'
+Section /o "Launch LiveAgent at sign-in" SecAutostart
+  WriteRegStr HKCU "${APP_RUN_KEY}" "${APP_NAME}" '"$INSTDIR\LiveAgent.exe" --background'
 SectionEnd
 
-LangString DESC_SecMain ${LANG_ENGLISH} "Install TempLLM executable, documentation, Start Menu shortcuts, and uninstaller."
-LangString DESC_SecDesktop ${LANG_ENGLISH} "Create a shortcut to TempLLM on the Desktop."
-LangString DESC_SecAutostart ${LANG_ENGLISH} "Automatically launch TempLLM when you sign in to Windows."
+LangString DESC_SecMain ${LANG_ENGLISH} "Install LiveAgent executable, documentation, Start Menu shortcuts, and uninstaller."
+LangString DESC_SecDesktop ${LANG_ENGLISH} "Create a shortcut to LiveAgent on the Desktop."
+LangString DESC_SecAutostart ${LANG_ENGLISH} "Automatically launch LiveAgent when you sign in to Windows."
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} $(DESC_SecMain)
@@ -126,8 +126,8 @@ LangString DESC_SecAutostart ${LANG_ENGLISH} "Automatically launch TempLLM when 
 Section "Uninstall"
   SetShellVarContext current
 
-  ExecWait '"$INSTDIR\TempLLM.exe" --quit'
-  Delete "$INSTDIR\TempLLM.exe"
+  ExecWait '"$INSTDIR\LiveAgent.exe" --quit'
+  Delete "$INSTDIR\LiveAgent.exe"
   Delete "$INSTDIR\README.md"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\CHANGELOG.md"
@@ -141,10 +141,10 @@ Section "Uninstall"
   ${EndIf}
   RMDir "$INSTDIR"
 
-  Delete "$SMPROGRAMS\TempLLM\TempLLM.lnk"
-  Delete "$SMPROGRAMS\TempLLM\Uninstall TempLLM.lnk"
-  RMDir "$SMPROGRAMS\TempLLM"
-  Delete "$DESKTOP\TempLLM.lnk"
+  Delete "$SMPROGRAMS\LiveAgent\LiveAgent.lnk"
+  Delete "$SMPROGRAMS\LiveAgent\Uninstall LiveAgent.lnk"
+  RMDir "$SMPROGRAMS\LiveAgent"
+  Delete "$DESKTOP\LiveAgent.lnk"
 
   DeleteRegValue HKCU "${APP_RUN_KEY}" "${APP_NAME}"
   DeleteRegKey HKCU "${APP_UNINST_KEY}"

@@ -13,7 +13,8 @@
 
 namespace templlm::core {
 
-inline constexpr std::string_view kDefaultVoiceBaseUrl = "http://127.0.0.1:8765/v1";
+inline constexpr std::uint16_t kDefaultVoicePort = 31700;
+[[nodiscard]] std::string default_voice_base_url();
 inline constexpr std::string_view kDefaultSttModel = "small";
 inline constexpr std::string_view kDefaultTtsModel = "auto";
 inline constexpr std::string_view kDefaultTtsVoiceVi = "auto";
@@ -41,9 +42,9 @@ struct VoiceConfig {
   // Low-latency conversation: fast local STT/TTS and an on-device Ollama model.
   bool live_mode = true;
   std::string live_model = std::string(kDefaultLiveModel); // empty: use the main chat backend
-  std::string stt_base_url = std::string(kDefaultVoiceBaseUrl);
+  std::string stt_base_url = default_voice_base_url();
   std::string stt_model = std::string(kDefaultSttModel);
-  std::string tts_base_url = std::string(kDefaultVoiceBaseUrl);
+  std::string tts_base_url = default_voice_base_url();
   TtsRouting tts_routing = TtsRouting::Auto;
   std::string tts_model = std::string(kDefaultTtsModel);
   std::string tts_voice_vi = std::string(kDefaultTtsVoiceVi);

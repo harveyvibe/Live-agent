@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 
@@ -201,6 +203,25 @@ std::string extract_error_detail(const HttpResponse& resp) {
 
 } // namespace
 
+std::string default_voice_base_url() {
+  std::uint16_t port = kDefaultVoicePort;
+#ifdef _MSC_VER
+  char buffer[16]{};
+  std::size_t size = 0;
+  const char* raw = getenv_s(&size, buffer, sizeof(buffer), "VOICE_PORT") == 0 ? buffer : nullptr;
+#else
+  const char* raw = std::getenv("VOICE_PORT");
+#endif
+  if (raw && *raw && std::strlen(raw) <= 5) {
+    const char* end = raw + std::strlen(raw);
+    std::uint16_t parsed = 0;
+    const auto result = std::from_chars(raw, end, parsed);
+    if (result.ec == std::errc{} && result.ptr == end && parsed != 0)
+      port = parsed;
+  }
+  return "http://127.0.0.1:" + std::to_string(port) + "/v1";
+}
+
 std::string to_string(TtsRouting routing) {
   switch (routing) {
   case TtsRouting::Auto:
@@ -220,7 +241,7 @@ Result<VoiceConfig> VoiceConfig::normalized() const {
 
   copy.stt_base_url = trim_trailing_slashes(copy.stt_base_url);
   if (copy.stt_base_url.empty()) {
-    copy.stt_base_url = std::string(kDefaultVoiceBaseUrl);
+    copy.stt_base_url = default_voice_base_url();
   }
   if (!url::parse_http_url(copy.stt_base_url)) {
     return Result<VoiceConfig>::err("Enter a valid http:// or https:// STT server address.");
@@ -228,7 +249,7 @@ Result<VoiceConfig> VoiceConfig::normalized() const {
 
   copy.tts_base_url = trim_trailing_slashes(copy.tts_base_url);
   if (copy.tts_base_url.empty()) {
-    copy.tts_base_url = std::string(kDefaultVoiceBaseUrl);
+    copy.tts_base_url = default_voice_base_url();
   }
   if (!url::parse_http_url(copy.tts_base_url)) {
     return Result<VoiceConfig>::err("Enter a valid http:// or https:// TTS server address.");
@@ -782,7 +803,7 @@ Result<std::string> transcribe_audio(HttpClient& http, const VoiceConfig& config
     return Result<std::string>::err("No audio recorded.");
   }
 
-  const std::string boundary = "----TempLLMVoiceBoundary7MA4YWxkTrZu0gW";
+  const std::string boundary = "----LiveAgentVoiceBoundary7MA4YWxkTrZu0gW";
   std::string body;
   body.reserve(wav_bytes.size() + 512);
 

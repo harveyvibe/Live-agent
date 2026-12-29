@@ -4,7 +4,6 @@
 #include "core/utf8.hpp"
 
 #include <charconv>
-#include <unordered_set>
 
 namespace templlm::core {
 namespace {
@@ -113,45 +112,18 @@ Result<ParsedShortcut> parse_shortcut(std::string_view text) {
   return Result<ParsedShortcut>::ok(ParsedShortcut{modifiers, *vk});
 }
 
-std::array<std::pair<std::string_view, std::string_view>, 7> ShortcutConfig::bindings() const {
+std::array<std::pair<std::string_view, std::string_view>, 1> ShortcutConfig::bindings() const {
   return {{
-      {"Open popup", open_popup},
       {"Voice chat", voice_chat},
-      {"Summarize", summarize},
-      {"Explain", explain},
-      {"Refine", refine},
-      {"Capture screen", capture_screen},
-      {"Capture region", capture_region},
   }};
 }
 
 Result<ShortcutConfig> ShortcutConfig::normalized() const {
   ShortcutConfig copy = *this;
-  std::unordered_set<std::uint64_t> seen;
-
-  const std::array<std::pair<std::string_view, std::string*>, 7> fields = {{
-      {"Open popup", &copy.open_popup},
-      {"Voice chat", &copy.voice_chat},
-      {"Summarize", &copy.summarize},
-      {"Explain", &copy.explain},
-      {"Refine", &copy.refine},
-      {"Capture screen", &copy.capture_screen},
-      {"Capture region", &copy.capture_region},
-  }};
-
-  for (const auto& [name, ptr] : fields) {
-    *ptr = std::string(utf8::trim_ascii(*ptr));
-    if (ptr->empty())
-      continue;
-    auto parsed = parse_shortcut(*ptr);
-    if (!parsed) {
-      return Result<ShortcutConfig>::err(
-          std::string(name) +
-          " needs a shortcut such as Ctrl+Shift+S, or leave it blank to disable it.");
-    }
-    if (!seen.insert(parsed.value().id()).second) {
-      return Result<ShortcutConfig>::err("Each shortcut needs a different key combination.");
-    }
+  copy.voice_chat = std::string(utf8::trim_ascii(voice_chat));
+  if (!copy.voice_chat.empty() && !parse_shortcut(copy.voice_chat)) {
+    return Result<ShortcutConfig>::err(
+        "Use a shortcut such as Ctrl+Alt+V, or leave it blank to disable it.");
   }
   return Result<ShortcutConfig>::ok(std::move(copy));
 }
@@ -331,13 +303,7 @@ std::string to_string(ModelSource source) {
 
 void to_json(nlohmann::json& j, const ShortcutConfig& s) {
   j = nlohmann::json{
-      {"openPopup", s.open_popup},
       {"voiceChat", s.voice_chat},
-      {"summarize", s.summarize},
-      {"explain", s.explain},
-      {"refine", s.refine},
-      {"captureScreen", s.capture_screen},
-      {"captureRegion", s.capture_region},
   };
 }
 
@@ -350,13 +316,7 @@ void from_json(const nlohmann::json& j, ShortcutConfig& s) {
       target = j.at(key).get<std::string>();
     }
   };
-  read("openPopup", s.open_popup);
   read("voiceChat", s.voice_chat);
-  read("summarize", s.summarize);
-  read("explain", s.explain);
-  read("refine", s.refine);
-  read("captureScreen", s.capture_screen);
-  read("captureRegion", s.capture_region);
 }
 
 void to_json(nlohmann::json& j, const AppConfig& c) {
