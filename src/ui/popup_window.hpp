@@ -55,19 +55,20 @@ public:
   void show_notice(const std::string& message);
 
 private:
+  enum class HoverTarget { None, Model, Close, ClearImg, Sources, Plus, Send };
+
   static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
   static LRESULT CALLBACK input_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                                               UINT_PTR subclass_id, DWORD_PTR ref_data);
 
-  static LRESULT CALLBACK escape_subclass_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
-                                               UINT_PTR subclass_id, DWORD_PTR ref_data);
-
   LRESULT handle_message(UINT msg, WPARAM wp, LPARAM lp);
   void create_controls();
   void layout_controls();
+  void paint_chrome(HDC hdc, const RECT& client);
+  [[nodiscard]] HoverTarget hit_test_chrome(int x, int y) const;
   void update_context_banner();
   void update_action_buttons();
-  void update_sources_button();
+  void update_assistant_label();
   void set_status(std::string_view text);
   void apply_opacity();
   void restart_backend();
@@ -77,6 +78,7 @@ private:
   void submit_prompt(const core::PromptIntent& intent);
   void attach_file_dialog();
   void show_plus_menu();
+  void show_model_menu();
   void show_sources_popup();
   void position_near(const std::optional<core::SelectionBounds>& bounds,
                      const std::optional<core::ScreenPoint>& cursor,
@@ -92,16 +94,25 @@ private:
   double scale_factor_ = 1.0;
 
   // Controls
-  HWND title_label_ = nullptr;
-  HWND model_label_ = nullptr;
-  HWND context_label_ = nullptr;
-  HWND btn_clear_img_ = nullptr;
   RichMarkdownView response_view_;
-  HWND status_label_ = nullptr;
-  HWND btn_sources_ = nullptr;
-  HWND btn_plus_ = nullptr;
   HWND prompt_edit_ = nullptr;
-  HWND btn_send_ = nullptr;
+
+  // Custom-painted chrome geometry
+  int header_height_ = 46;
+  RECT model_pill_rc_{};
+  RECT close_btn_rc_{};
+  RECT context_row_rc_{};
+  RECT clear_img_rc_{};
+  RECT status_row_rc_{};
+  RECT sources_btn_rc_{};
+  RECT composer_pill_rc_{};
+  RECT plus_btn_rc_{};
+  RECT send_btn_rc_{};
+  HoverTarget hover_target_ = HoverTarget::None;
+  bool tracking_mouse_ = false;
+  bool prompt_focused_ = false;
+  bool prompt_has_text_ = false;
+  int last_composer_lines_ = 1;
 
   // Conversation & streaming state
   core::Conversation conversation_;
@@ -113,13 +124,13 @@ private:
   std::string current_stream_text_;
   std::string last_completed_reply_;
   std::string context_text_;
+  std::string status_text_;
   std::vector<core::Source> last_sources_;
   bool generating_ = false;
   bool has_initial_turn_ = false;
   bool drag_override_ = false;
 
   std::mutex stream_mutex_;
-  std::string pending_status_;
   core::CancellationToken active_cancel_;
   std::thread worker_;
   // Kept alive between turns so the CLI only starts once.

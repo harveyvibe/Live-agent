@@ -67,6 +67,8 @@ add_library(snippet_core STATIC
   src/core/acp.cpp
   src/core/popup_position.cpp
   src/core/markdown.cpp
+  src/core/latex.cpp
+  src/core/text_edit.cpp
 )
 add_dependencies(snippet_core snippet_generate_prompts)
 target_include_directories(snippet_core
@@ -181,6 +183,7 @@ if(SNIPPET_BUILD_TESTS)
     tests/test_acp.cpp
     tests/test_ollama_protocol.cpp
     tests/test_popup_position_markdown.cpp
+    tests/test_latex_text_edit.cpp
   )
   target_link_libraries(snippet_core_tests PRIVATE snippet_core)
   target_compile_definitions(snippet_core_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)

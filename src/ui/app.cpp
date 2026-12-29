@@ -226,6 +226,8 @@ int SnippetApp::run(HINSTANCE instance) {
   icc.dwICC = ICC_LISTVIEW_CLASSES | ICC_TAB_CLASSES | ICC_STANDARD_CLASSES;
   InitCommonControlsEx(&icc);
 
+  win32::GdiPlusSession gdi_session;
+
   auto store_res = win32::SettingsStore::load_default();
   if (store_res) {
     store_ = std::make_unique<win32::SettingsStore>(std::move(store_res.value()));
