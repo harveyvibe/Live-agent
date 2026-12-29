@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <chrono>
 
-namespace templlm::win32 {
+namespace snippet::win32 {
 namespace {
 
 namespace fs = std::filesystem;
@@ -391,4 +391,4 @@ VoiceSidecar::ensure_running(const VoiceSidecarOptions& opts, const core::Cancel
   }
 }
 
-} // namespace templlm::win32
+} // namespace snippet::win32

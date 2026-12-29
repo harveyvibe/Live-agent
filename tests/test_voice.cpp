@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-using namespace templlm::core;
+using namespace snippet::core;
 
 namespace {
 

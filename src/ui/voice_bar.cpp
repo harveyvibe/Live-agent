@@ -19,7 +19,7 @@
 // Must be included after <objidl.h> when WIN32_LEAN_AND_MEAN is defined.
 #include <gdiplus.h>
 
-namespace templlm::ui {
+namespace snippet::ui {
 namespace {
 
 constexpr const wchar_t* kVoiceBarClass = L"TempLLMVoiceBarClass";
@@ -1014,4 +1014,4 @@ LRESULT VoiceBar::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(hwnd_, msg, wp, lp);
 }
 
-} // namespace templlm::ui
+} // namespace snippet::ui

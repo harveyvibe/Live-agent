@@ -9,7 +9,7 @@
 #include <cmath>
 #include <cstring>
 
-namespace templlm::core {
+namespace snippet::core {
 namespace {
 
 bool is_loopback(std::string_view endpoint) {
@@ -714,4 +714,4 @@ Result<std::vector<std::uint8_t>> synthesize_speech(HttpClient& http, const Voic
 }
 
 } // namespace voice
-} // namespace templlm::core
+} // namespace snippet::core
