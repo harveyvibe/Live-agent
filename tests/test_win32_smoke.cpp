@@ -326,6 +326,13 @@ TEST_CASE("Reply images decode PNGs and reject invalid or out-of-scope sources")
   }
   std::string local = "![result](result.png)";
   CHECK(templlm::ui::load_reply_images(local, http, cancel, {dir}).at("result.png") != nullptr);
+  const std::filesystem::path relative_root = "relative-" + dir.filename().string();
+  REQUIRE(std::filesystem::create_directory(relative_root));
+  REQUIRE(result->save(relative_root / "result.png"));
+  CHECK(templlm::ui::load_reply_images(local, http, cancel, {relative_root}).at("result.png") !=
+        nullptr);
+  std::filesystem::remove(relative_root / "result.png");
+  std::filesystem::remove(relative_root);
   local = "![outside](../result.png)";
   CHECK(
       templlm::ui::load_reply_images(local, http, cancel, {dir / "allowed"}).at("../result.png") ==

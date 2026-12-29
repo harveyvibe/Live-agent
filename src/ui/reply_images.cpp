@@ -79,16 +79,24 @@ Bytes read_image(std::string_view src, core::HttpClient& http,
   if (name.starts_with(L"\\") || name.starts_with(L"/") || name.find(L':', 2) != name.npos)
     return {};
   for (const auto& root : roots) {
-    const auto candidate = (root / path).lexically_normal();
+    if (root.empty())
+      continue;
+    const auto base = root.lexically_normal();
+    const auto candidate = (base / path).lexically_normal();
     auto inside = [](const fs::path& file, const fs::path& dir) {
       const auto rel = file.lexically_relative(dir);
       return !rel.empty() && *rel.begin() != L"..";
     };
-    if (!inside(candidate, root))
+    if (!inside(candidate, base))
       continue;
     std::error_code ec;
+    // MSVC can expand a short directory name (e.g. RUNNER~1) when resolving the file.
+    // Compare both paths in the same form, including after resolving junctions.
+    const auto resolved_root = fs::canonical(base, ec);
+    if (ec)
+      continue;
     const auto resolved = fs::canonical(candidate, ec);
-    if (ec || !inside(resolved, root) || !fs::is_regular_file(resolved, ec))
+    if (ec || !inside(resolved, resolved_root) || !fs::is_regular_file(resolved, ec))
       continue;
     const auto size = fs::file_size(resolved, ec);
     if (ec || !size || size > kMaxBytes)
