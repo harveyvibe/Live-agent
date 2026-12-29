@@ -9,6 +9,8 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <mutex>
 #include <vector>
 
 namespace snippet::win32 {
@@ -207,10 +209,29 @@ recognize_windows_ocr(const BgraImage& image, const core::CancellationToken& can
         "Windows OCR could not start. Choose Ollama in Settings > Context > Screen capture."));
   }
 
-  cancellation.on_cancel([proc = pi.hProcess]() {
-    if (proc != nullptr)
-      TerminateProcess(proc, 1);
-  });
+  struct ProcessCancelGuard {
+    std::mutex mutex;
+    HANDLE handle = nullptr;
+    void terminate() {
+      std::lock_guard<std::mutex> lock(mutex);
+      if (handle != nullptr)
+        TerminateProcess(handle, 1);
+    }
+    void close() {
+      HANDLE h = nullptr;
+      {
+        std::lock_guard<std::mutex> lock(mutex);
+        h = handle;
+        handle = nullptr;
+      }
+      if (h != nullptr)
+        CloseHandle(h);
+    }
+    ~ProcessCancelGuard() { close(); }
+  };
+  auto proc_guard = std::make_shared<ProcessCancelGuard>();
+  proc_guard->handle = pi.hProcess;
+  cancellation.on_cancel([proc_guard]() { proc_guard->terminate(); });
 
   auto read_all = [](HANDLE pipe) -> std::string {
     std::string data;
@@ -231,7 +252,7 @@ recognize_windows_ocr(const BgraImage& image, const core::CancellationToken& can
   DWORD exit_code = 1;
   GetExitCodeProcess(pi.hProcess, &exit_code);
   CloseHandle(pi.hThread);
-  CloseHandle(pi.hProcess);
+  proc_guard->close();
 
   if (cancellation.is_cancelled()) {
     return core::Result<std::string, core::ProviderError>::err(core::ProviderError::cancelled());

@@ -47,7 +47,7 @@ core::Result<void> set_autostart_enabled(bool enabled) {
     return core::Result<void>::err("Could not determine TempLLM executable path.");
   }
 
-  const std::wstring cmd = L"\"" + exe.wstring() + L"\"";
+  const std::wstring cmd = L"\"" + exe.wstring() + L"\" --background";
   const DWORD byte_len = static_cast<DWORD>((cmd.size() + 1) * sizeof(wchar_t));
   const LONG set_rc = RegSetValueExW(key, kValueName, 0, REG_SZ,
                                      reinterpret_cast<const BYTE*>(cmd.c_str()), byte_len);

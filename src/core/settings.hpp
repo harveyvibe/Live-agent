@@ -2,6 +2,7 @@
 
 #include "core/appearance.hpp"
 #include "core/result.hpp"
+#include "core/voice.hpp"
 
 #include <array>
 #include <cstdint>
@@ -13,6 +14,7 @@
 namespace snippet::core {
 
 inline constexpr std::string_view kDefaultOllamaBaseUrl = "http://localhost:11434";
+inline constexpr std::string_view kDefaultOpenAiBaseUrl = "https://api.openai.com/v1";
 inline constexpr std::string_view kDefaultOcrModel = "glm-ocr:latest";
 inline constexpr std::uint32_t kDefaultOcrNumPredict = 2048;
 inline constexpr std::uint32_t kDefaultOcrNumCtx = 16384;
@@ -45,19 +47,20 @@ struct ParsedShortcut {
 
 struct ShortcutConfig {
   std::string open_popup = "Ctrl+Shift+Space";
+  std::string voice_chat = "Ctrl+Alt+V";
   std::string summarize = "Ctrl+Shift+S";
   std::string explain = "Ctrl+Shift+E";
   std::string refine = "Ctrl+Shift+R";
   std::string capture_screen = "Ctrl+Shift+I";
   std::string capture_region = "Ctrl+Shift+G";
 
-  [[nodiscard]] std::array<std::pair<std::string_view, std::string_view>, 6> bindings() const;
+  [[nodiscard]] std::array<std::pair<std::string_view, std::string_view>, 7> bindings() const;
   [[nodiscard]] Result<ShortcutConfig> normalized() const;
   bool operator==(const ShortcutConfig& other) const = default;
 };
 
 enum class OcrEngine { Windows, Ollama };
-enum class Backend { Antigravity, Ollama };
+enum class Backend { Antigravity, Ollama, OpenAI };
 enum class ModelSource { Settings, Environment, None };
 
 struct AppConfig {
@@ -66,6 +69,8 @@ struct AppConfig {
   std::string antigravity_dir; // empty: pick a signed-in account automatically
   std::string ollama_base_url = std::string(kDefaultOllamaBaseUrl);
   std::optional<std::string> model;
+  std::string openai_base_url = std::string(kDefaultOpenAiBaseUrl);
+  std::optional<std::string> openai_model;
   OcrEngine ocr_engine = OcrEngine::Windows;
   std::string ocr_model = std::string(kDefaultOcrModel);
   std::uint32_t ocr_num_predict = kDefaultOcrNumPredict;
@@ -77,6 +82,7 @@ struct AppConfig {
   bool web_search_enabled = true;
   ShortcutConfig shortcuts;
   Appearance appearance;
+  VoiceConfig voice;
 
   [[nodiscard]] Result<AppConfig> normalized() const;
   bool operator==(const AppConfig& other) const = default;
@@ -87,17 +93,19 @@ struct SettingsSnapshot {
   std::optional<std::string> effective_model;
   ModelSource model_source = ModelSource::None;
   bool has_search_api_key = false;
+  bool has_openai_api_key = false;
 };
 
 [[nodiscard]] SettingsSnapshot
 make_settings_snapshot(const AppConfig& config,
                        std::optional<std::string> env_model_override = std::nullopt,
-                       bool has_search_api_key = false);
+                       bool has_search_api_key = false, bool has_openai_api_key = false);
 
 // Validates an optional You.com API key before storing in Windows Credential Manager.
 [[nodiscard]] Result<std::optional<std::string>>
 validate_search_api_key(const std::optional<std::string>& raw_key);
 
+[[nodiscard]] std::string to_string(Backend backend);
 [[nodiscard]] std::string to_string(OcrEngine engine);
 [[nodiscard]] std::string to_string(ModelSource source);
 

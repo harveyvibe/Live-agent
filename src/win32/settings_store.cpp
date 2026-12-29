@@ -66,8 +66,14 @@ core::Result<core::SettingsSnapshot> SettingsStore::snapshot() const {
   if (key_res && key_res.value().has_value()) {
     has_key = true;
   }
+
+  bool has_openai_key = false;
+  auto openai_key_res = read_openai_api_key();
+  if (openai_key_res && openai_key_res.value().has_value()) {
+    has_openai_key = true;
+  }
   return core::Result<core::SettingsSnapshot>::ok(
-      core::make_settings_snapshot(copy, std::move(env_opt), has_key));
+      core::make_settings_snapshot(copy, std::move(env_opt), has_key, has_openai_key));
 }
 
 core::Result<core::SettingsSnapshot> SettingsStore::update(const core::AppConfig& config) {

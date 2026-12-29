@@ -14,4 +14,14 @@ namespace snippet::win32 {
 // Never stores the key in settings.json or logs; zeroes temporary key memory after CredWriteW.
 [[nodiscard]] core::Result<void> write_search_api_key(const std::optional<std::string>& raw_key);
 
+// Reads/writes optional Voice (STT/TTS) API key from Windows Credential Manager
+// ("Snippet/VoiceApiKey") for users connecting to remote OpenAI/Groq/ElevenLabs endpoints.
+[[nodiscard]] core::Result<std::optional<std::string>> read_voice_api_key();
+[[nodiscard]] core::Result<void> write_voice_api_key(const std::optional<std::string>& raw_key);
+
+// Reads/writes optional OpenAI-compatible chat API key from Windows Credential Manager
+// ("Snippet/OpenAiApiKey").
+[[nodiscard]] core::Result<std::optional<std::string>> read_openai_api_key();
+[[nodiscard]] core::Result<void> write_openai_api_key(const std::optional<std::string>& raw_key);
+
 } // namespace snippet::win32

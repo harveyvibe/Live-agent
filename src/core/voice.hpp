@@ -1,0 +1,108 @@
+#pragma once
+
+#include "core/http_client.hpp"
+#include "core/result.hpp"
+
+#include <cstdint>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace snippet::core {
+
+inline constexpr std::string_view kDefaultVoiceBaseUrl = "http://127.0.0.1:8765/v1";
+inline constexpr std::string_view kDefaultSttModel = "small";
+inline constexpr std::string_view kDefaultTtsModel = "auto";
+inline constexpr std::string_view kDefaultTtsVoiceVi = "auto";
+inline constexpr std::string_view kDefaultTtsVoiceEn = "af_heart";
+inline constexpr std::uint32_t kDefaultVadSilenceMs = 900;
+inline constexpr std::uint32_t kMinVadSilenceMs = 300;
+inline constexpr std::uint32_t kMaxVadSilenceMs = 3000;
+inline constexpr double kDefaultVadThreshold = 0.015;
+inline constexpr double kMinVadThreshold = 0.002;
+inline constexpr double kMaxVadThreshold = 0.25;
+inline constexpr double kDefaultTtsSpeed = 1.0;
+inline constexpr double kMinTtsSpeed = 0.5;
+inline constexpr double kMaxTtsSpeed = 2.0;
+
+enum class TtsRouting { Auto, VieNeu, Kokoro, Custom };
+enum class SpeechLanguage { Vietnamese, English };
+
+struct VoiceConfig {
+  bool auto_start_sidecar = true;
+  std::string stt_base_url = std::string(kDefaultVoiceBaseUrl);
+  std::string stt_model = std::string(kDefaultSttModel);
+  std::string tts_base_url = std::string(kDefaultVoiceBaseUrl);
+  TtsRouting tts_routing = TtsRouting::Auto;
+  std::string tts_model = std::string(kDefaultTtsModel);
+  std::string tts_voice_vi = std::string(kDefaultTtsVoiceVi);
+  std::string tts_voice_en = std::string(kDefaultTtsVoiceEn);
+  std::string tts_voice_custom;
+  double tts_speed = kDefaultTtsSpeed;
+  bool voice_web_search = false;
+  bool voice_barge_in = false;
+  std::uint32_t vad_silence_ms = kDefaultVadSilenceMs;
+  double vad_threshold = kDefaultVadThreshold;
+  std::string python_path;
+  std::string skills_dir;
+  std::string custom_system_prompt;
+
+  [[nodiscard]] Result<VoiceConfig> normalized() const;
+  bool operator==(const VoiceConfig& other) const = default;
+};
+
+[[nodiscard]] std::string to_string(TtsRouting routing);
+void to_json(nlohmann::json& j, const VoiceConfig& v);
+void from_json(const nlohmann::json& j, VoiceConfig& v);
+
+namespace voice {
+
+struct TtsTarget {
+  std::string model;
+  std::string voice;
+  SpeechLanguage language = SpeechLanguage::English;
+  bool operator==(const TtsTarget& other) const = default;
+};
+
+// Detects whether a sentence contains Vietnamese text (including Vi-En code-switching).
+[[nodiscard]] SpeechLanguage detect_speech_language(std::string_view text);
+
+// Resolves the TTS model & voice for a sentence based on VoiceConfig routing rules.
+[[nodiscard]] TtsTarget resolve_tts_target(const VoiceConfig& config, std::string_view sentence);
+
+// Strips markdown formatting, code fences, LaTeX markers, and URLs so TTS reads naturally.
+[[nodiscard]] std::string sanitize_for_speech(std::string_view text);
+
+// Incrementally splits streamed LLM text into speakable sentences for low-latency TTS.
+class SentenceChunker {
+public:
+  [[nodiscard]] std::vector<std::string> push(std::string_view delta);
+  [[nodiscard]] std::optional<std::string> flush();
+  void reset();
+
+private:
+  std::string buffer_;
+};
+
+// Encodes mono/stereo 16-bit PCM samples as a standard RIFF WAVE file.
+[[nodiscard]] std::vector<std::uint8_t> encode_wav_pcm16(std::span<const std::int16_t> samples,
+                                                         std::uint32_t sample_rate = 16000,
+                                                         std::uint16_t channels = 1);
+
+// Calls an OpenAI-compatible POST /audio/transcriptions endpoint with WAV audio.
+[[nodiscard]] Result<std::string> transcribe_audio(HttpClient& http, const VoiceConfig& config,
+                                                   std::span<const std::uint8_t> wav_bytes,
+                                                   const std::optional<std::string>& api_key,
+                                                   const CancellationToken& cancellation);
+
+// Calls an OpenAI-compatible POST /audio/speech endpoint and returns raw WAV bytes.
+[[nodiscard]] Result<std::vector<std::uint8_t>>
+synthesize_speech(HttpClient& http, const VoiceConfig& config, std::string_view sentence,
+                  const std::optional<std::string>& api_key, const CancellationToken& cancellation);
+
+} // namespace voice
+
+} // namespace snippet::core

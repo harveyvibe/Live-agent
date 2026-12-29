@@ -27,6 +27,7 @@ enum class TemplateId {
   Summarize,
   Refine,
   Research,
+  Voice,
 };
 
 struct Template {

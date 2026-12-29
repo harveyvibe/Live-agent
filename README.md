@@ -19,7 +19,9 @@ A complete **native C++20 Windows rewrite** of [zavayu/snippet](https://github.c
 | **Multi-turn Chat & Files** | Bounded conversation history (24 turns / 24 KB) and attached text files (up to 5 files, 512 KB each, 2 MB total) | Implemented |
 | **Web Research & Reader** | You.com free MCP / keyed REST search + SSRF-safe DNS-pinned HTML-to-Markdown webpage reader | Implemented |
 | **Agent Tool Loop** | Bounded tool calling (`web_search`, `read_webpage`, `read_attached_file`, max 12 steps) | Implemented |
-| **Prompt Templates** | 17 embedded Markdown prompt templates under `prompts/` compiled into `embedded_prompts.hpp` | Implemented |
+| **Voice Chat (Hands-free)** | Dedicated minimal translucent floating pill (`Ctrl+Alt+V`) with live audio waveform, VAD auto-listen, streaming sentence-by-sentence TTS, instant barge-in, and pluggable OpenAI-compatible STT/TTS (`faster-whisper` + `VieNeu-TTS v3 Turbo` VI + `Kokoro` EN) | Implemented |
+| **On-Demand Skills** | Standard `.agents/skills/<name>/SKILL.md` discovery under `%APPDATA%\TempLLM\skills` (0 tokens when empty; read-only skill access when populated) | Implemented |
+| **Prompt Templates** | 18 embedded Markdown prompt templates under `prompts/` compiled into `embedded_prompts.hpp` (including natural spoken Voice persona) | Implemented |
 | **Security & Persistence** | Atomic `settings.json` writes; You.com API key stored only in Windows Credential Manager (`Snippet/You.com`) | Implemented |
 | **Desktop Integration** | System tray icon, configurable global hotkeys, single-instance guard, optional sign-in autostart | Implemented |
 | **CLI & CI Verification** | Headless `--version` and `--smoke-test` flags, `doctest` suites, Windows-only CI/CD, Auto-PR workflow, NSIS & portable ZIP | Implemented |
@@ -33,6 +35,7 @@ All shortcuts can be customized or cleared (disabled) in Settings (`src/core/set
 | Action / Tác vụ | Default Shortcut |
 | --- | --- |
 | Open popup / Mở cửa sổ popup | `Ctrl+Shift+Space` |
+| Voice chat (floating bar) / Trò chuyện giọng nói | `Ctrl+Alt+V` |
 | Summarize / Tóm tắt văn bản chọn | `Ctrl+Shift+S` |
 | Explain / Giải thích văn bản chọn | `Ctrl+Shift+E` |
 | Refine / Tinh chỉnh văn bản chọn | `Ctrl+Shift+R` |
@@ -47,7 +50,9 @@ All shortcuts can be customized or cleared (disabled) in Settings (`src/core/set
 - **Windows 10 / 11 (x64)** (`_WIN32_WINNT=0x0A00`).
 - **Antigravity CLI** (`agy`), signed in. This is the default backend: chat, screenshots and attached files are sent to Google. Accounts signed in through T3 Code are picked up automatically; set `antigravityDir` in `settings.json` to pin one, or `TEMPLLM_AGY` to point at another executable.
 - *(Alternative backend, Settings > General)* **[Ollama](https://ollama.com)** running locally (default: `http://localhost:11434`). You can override the selected model via the `SNIPPET_OLLAMA_MODEL` environment variable.
+- *(Alternative backend, Settings > General)* **OpenAI-Compatible API**: connect any server implementing `GET /models` and `POST /chat/completions` (streaming SSE or JSON, including OpenAI, OpenRouter, LM Studio, vLLM, llama.cpp, or custom local adapters), with optional API key stored in Windows Credential Manager (`Snippet/OpenAiApiKey`).
 - *(Optional)* **You.com API key** for keyed REST search (`https://ydc-index.io/v1/search`), stored securely in Windows Credential Manager. Without a key, TempLLM uses the free You.com MCP endpoint (`https://api.you.com/mcp?profile=free`).
+- *(Optional, for Voice Chat)* **Python 3.10+** for the local open-source voice sidecar (`scripts/setup-voice.ps1`), or any OpenAI-compatible `/v1/audio/transcriptions` and `/v1/audio/speech` server configured in **Settings > Voice**. See [`voice/README.md`](voice/README.md).
 
 ### Build Tools
 - **CMake 3.20+** and **Ninja**
@@ -127,7 +132,7 @@ Khi push nhánh `feat/**`, `feature/**`, `fix/**`, `chore/**`, `refactor/**`, ho
 Runs 6 stages with timing and colored status output (auto-prepends `C:\msys64\ucrt64\bin` for `windows-mingw*` presets):
 
 1. Format check (`clang-format --dry-run --Werror`)
-2. Prompt (17 files) & `VERSION` / `CHANGELOG.md` consistency check
+2. Prompt (18 files) & `VERSION` / `CHANGELOG.md` consistency check
 3. CMake configure + build
 4. CTest full suite
 5. Headless smoke checks (`--version`, `--smoke-test`)

@@ -1,0 +1,258 @@
+#include "core/prompt.hpp"
+#include "core/voice.hpp"
+
+#include <atomic>
+#include <doctest/doctest.h>
+#include <memory>
+#include <mutex>
+#include <nlohmann/json.hpp>
+#include <string>
+#include <vector>
+
+using namespace snippet::core;
+
+namespace {
+
+class MockHttpClient final : public HttpClient {
+public:
+  HttpRequest last_request;
+  Result<HttpResponse, HttpError> next_response =
+      Result<HttpResponse, HttpError>::ok(HttpResponse{200, {}, R"({"text":"Xin chào bạn"})"});
+
+  Result<HttpResponse, HttpError> send(const HttpRequest& request,
+                                       const CancellationToken&) override {
+    last_request = request;
+    return next_response;
+  }
+
+  Result<HttpResponse, HttpError> send_stream(const HttpRequest& request, const CancellationToken&,
+                                              const ChunkCallback&) override {
+    last_request = request;
+    return next_response;
+  }
+
+  Result<std::vector<std::string>, HttpError> resolve_host_ips(const std::string&,
+                                                               std::uint16_t) override {
+    return Result<std::vector<std::string>, HttpError>::ok({"127.0.0.1"});
+  }
+};
+
+} // namespace
+
+TEST_CASE("VoiceConfig defaults, JSON round-trip, and validation") {
+  const VoiceConfig cfg;
+  CHECK(cfg.auto_start_sidecar == true);
+  CHECK(cfg.stt_base_url == "http://127.0.0.1:8765/v1");
+  CHECK(cfg.stt_model == "small");
+  CHECK(cfg.tts_base_url == "http://127.0.0.1:8765/v1");
+  CHECK(cfg.tts_routing == TtsRouting::Auto);
+  CHECK(cfg.tts_voice_vi == "auto");
+  CHECK(cfg.tts_voice_en == "af_heart");
+  CHECK(cfg.voice_web_search == false);
+  CHECK(cfg.voice_barge_in == false);
+  CHECK(cfg.vad_silence_ms == 900u);
+
+  const nlohmann::json j = cfg;
+  CHECK(j.at("ttsRouting") == "auto");
+  CHECK(!j.contains("apiKey"));
+  CHECK(!j.contains("voiceApiKey"));
+  CHECK(j.get<VoiceConfig>() == cfg);
+
+  VoiceConfig custom = cfg;
+  custom.stt_base_url = "  https://api.openai.com/v1/// ";
+  custom.tts_base_url = "http://localhost:8880/v1/";
+  custom.tts_routing = TtsRouting::VieNeu;
+  const auto norm = custom.normalized();
+  REQUIRE(norm.is_ok());
+  CHECK(norm.value().stt_base_url == "https://api.openai.com/v1");
+  CHECK(norm.value().tts_base_url == "http://localhost:8880/v1");
+
+  VoiceConfig bad = cfg;
+  bad.stt_base_url = "ftp://invalid";
+  CHECK(bad.normalized().is_err());
+
+  bad = cfg;
+  bad.tts_speed = 3.5;
+  CHECK(bad.normalized().is_err());
+
+  bad = cfg;
+  bad.vad_silence_ms = 100;
+  CHECK(bad.normalized().is_err());
+}
+
+TEST_CASE("Language detection and TTS target routing handle Vi, En, and code-switching") {
+  CHECK(voice::detect_speech_language("Hello, how are you today?") == SpeechLanguage::English);
+  CHECK(voice::detect_speech_language("Mình thấy lỗi timeout trong WinHTTP rồi.") ==
+        SpeechLanguage::Vietnamese);
+  CHECK(voice::detect_speech_language("Đây là bản C++20 native cho Windows.") ==
+        SpeechLanguage::Vietnamese);
+  CHECK(voice::detect_speech_language("Fixing the CMake preset now.") == SpeechLanguage::English);
+
+  VoiceConfig cfg;
+  cfg.tts_routing = TtsRouting::Auto;
+  cfg.tts_voice_vi = "Hải Đăng";
+  cfg.tts_voice_en = "af_bella";
+
+  const auto vi_target = voice::resolve_tts_target(cfg, "Chào bạn, mình xử lý bug này nhé.");
+  CHECK(vi_target.model == "vieneu");
+  CHECK(vi_target.voice == "Hải Đăng");
+  CHECK(vi_target.language == SpeechLanguage::Vietnamese);
+
+  const auto en_target = voice::resolve_tts_target(cfg, "Sure, let's check the logs.");
+  CHECK(en_target.model == "kokoro");
+  CHECK(en_target.voice == "af_bella");
+  CHECK(en_target.language == SpeechLanguage::English);
+
+  cfg.tts_routing = TtsRouting::VieNeu;
+  CHECK(voice::resolve_tts_target(cfg, "Pure English sentence.").model == "vieneu");
+
+  cfg.tts_routing = TtsRouting::Kokoro;
+  CHECK(voice::resolve_tts_target(cfg, "Câu tiếng Việt.").model == "kokoro");
+
+  cfg.tts_routing = TtsRouting::Custom;
+  cfg.tts_model = "tts-1";
+  cfg.tts_voice_custom = "nova";
+  const auto custom_target = voice::resolve_tts_target(cfg, "Hello");
+  CHECK(custom_target.model == "tts-1");
+  CHECK(custom_target.voice == "nova");
+}
+
+TEST_CASE("sanitize_for_speech strips markdown, code fences, links, and LaTeX") {
+  const std::string input = "## Heading\n- **Chào bạn**, xem [tài liệu](https://example.com) nhé!\n"
+                            "```cpp\nint x = 1;\n```\nGiá trị là $x = 5$.";
+  const std::string clean = voice::sanitize_for_speech(input);
+  CHECK(clean.find('#') == std::string::npos);
+  CHECK(clean.find('*') == std::string::npos);
+  CHECK(clean.find("```") == std::string::npos);
+  CHECK(clean.find("https://") == std::string::npos);
+  CHECK(clean.find('$') == std::string::npos);
+  CHECK(clean.find("Chào bạn") != std::string::npos);
+  CHECK(clean.find("tài liệu") != std::string::npos);
+}
+
+TEST_CASE("SentenceChunker streams natural sentences without splitting decimals or abbreviations") {
+  voice::SentenceChunker chunker;
+  CHECK(chunker.push("Mình thấy bản v3.0 chạy").empty());
+  auto first = chunker.push(" rất mượt. Bạn thử chưa? ");
+  REQUIRE(first.size() == 2u);
+  CHECK(first[0] == "Mình thấy bản v3.0 chạy rất mượt.");
+  CHECK(first[1] == "Bạn thử chưa?");
+
+  CHECK(chunker.push("Dr. Smith nói ").empty());
+  CHECK(chunker.push("giá là 3.14 đô").empty());
+  const auto tail = chunker.flush();
+  REQUIRE(tail.has_value());
+  CHECK(*tail == "Dr. Smith nói giá là 3.14 đô");
+  CHECK(!chunker.flush().has_value());
+}
+
+TEST_CASE("encode_wav_pcm16 produces valid RIFF WAVE header and payload") {
+  const std::vector<std::int16_t> pcm = {0, 1000, -1000, 32767};
+  const auto wav = voice::encode_wav_pcm16(pcm, 16000, 1);
+  REQUIRE(wav.size() == 44u + pcm.size() * 2u);
+  CHECK(wav[0] == 'R');
+  CHECK(wav[1] == 'I');
+  CHECK(wav[2] == 'F');
+  CHECK(wav[3] == 'F');
+  CHECK(wav[8] == 'W');
+  CHECK(wav[9] == 'A');
+  CHECK(wav[10] == 'V');
+  CHECK(wav[11] == 'E');
+  CHECK(wav[36] == 'd');
+  CHECK(wav[37] == 'a');
+  CHECK(wav[38] == 't');
+  CHECK(wav[39] == 'a');
+}
+
+TEST_CASE("OpenAI-compatible STT and TTS HTTP clients format requests and handle errors") {
+  MockHttpClient http;
+  VoiceConfig cfg;
+  CancellationToken cancel;
+
+  const std::vector<std::int16_t> pcm = {100, -100, 200, -200};
+  const auto wav = voice::encode_wav_pcm16(pcm, 16000, 1);
+
+  auto stt = voice::transcribe_audio(http, cfg, wav, std::string("sk-test"), cancel);
+  REQUIRE(stt.is_ok());
+  CHECK(stt.value() == "Xin chào bạn");
+  CHECK(http.last_request.url == "http://127.0.0.1:8765/v1/audio/transcriptions");
+  CHECK(http.last_request.disable_proxy);
+  CHECK(http.last_request.method == "POST");
+  CHECK(http.last_request.body.find("name=\"model\"") != std::string::npos);
+  CHECK(http.last_request.body.find("audio.wav") != std::string::npos);
+
+  http.next_response = Result<HttpResponse, HttpError>::ok(HttpResponse{200, {}, "RIFFFAKEWAV"});
+  auto tts = voice::synthesize_speech(http, cfg, "Chào bạn nhé!", std::nullopt, cancel);
+  REQUIRE(tts.is_ok());
+  CHECK(tts.value().size() == 11u);
+  CHECK(http.last_request.url == "http://127.0.0.1:8765/v1/audio/speech");
+  CHECK(http.last_request.disable_proxy);
+  const auto req_json = nlohmann::json::parse(http.last_request.body);
+  CHECK(req_json.at("model") == "vieneu");
+  CHECK(req_json.at("response_format") == "wav");
+
+  cfg.tts_base_url = "https://voice.example.org/v1";
+  REQUIRE(voice::synthesize_speech(http, cfg, "Hello", std::nullopt, cancel).is_ok());
+  CHECK_FALSE(http.last_request.disable_proxy);
+
+  http.next_response =
+      Result<HttpResponse, HttpError>::ok(HttpResponse{503, {}, R"({"detail":"Engine missing"})"});
+  auto err_tts = voice::synthesize_speech(http, cfg, "Hello", std::nullopt, cancel);
+  REQUIRE(err_tts.is_err());
+  CHECK(err_tts.error().find("Engine missing") != std::string::npos);
+}
+
+TEST_CASE("build_voice_prompt stays minimal and appends skills catalog only when non-empty") {
+  const auto lean = build_voice_prompt("Hôm nay trời đẹp quá");
+  REQUIRE(lean.is_ok());
+  REQUIRE(lean.value().size() == 2u);
+  CHECK(lean.value()[0].role == ChatRole::System);
+  CHECK(lean.value()[0].content.find("mình") != std::string::npos);
+  CHECK(lean.value()[0].content.find("Optional skills") == std::string::npos);
+  CHECK(lean.value()[1].role == ChatRole::User);
+  CHECK(lean.value()[1].content == "Hôm nay trời đẹp quá");
+
+  const auto with_skills =
+      build_voice_prompt("Giúp mình", "Custom persona", "- weather: Get weather");
+  REQUIRE(with_skills.is_ok());
+  CHECK(with_skills.value()[0].content.find("Custom persona") != std::string::npos);
+  CHECK(with_skills.value()[0].content.find("- weather: Get weather") != std::string::npos);
+
+  CHECK(build_voice_prompt("   ").is_err());
+}
+
+TEST_CASE("VoiceBar cancellation pattern stays safe across multi-turn teardown") {
+  // Regression test for UAF when session_cancel fires after earlier turn scopes have exited.
+  CancellationToken session_cancel;
+  std::mutex turn_mutex;
+  CancellationToken active_turn_cancel;
+
+  for (int turn = 0; turn < 4; ++turn) {
+    CancellationToken turn_cancel;
+    {
+      std::lock_guard lock(turn_mutex);
+      REQUIRE_FALSE(session_cancel.is_cancelled());
+      active_turn_cancel = turn_cancel;
+    }
+
+    auto queue_state = std::make_shared<std::atomic<bool>>(false);
+    turn_cancel.on_cancel([queue_state]() { queue_state->store(true, std::memory_order_release); });
+
+    // Turn finishes normally; clear active_turn_cancel.
+    {
+      std::lock_guard lock(turn_mutex);
+      active_turn_cancel = CancellationToken{};
+    }
+    CHECK_FALSE(queue_state->load(std::memory_order_acquire));
+  }
+
+  // Closing the session must not invoke any destroyed stack objects from prior turns.
+  session_cancel.cancel();
+  CancellationToken tc;
+  {
+    std::lock_guard lock(turn_mutex);
+    tc = active_turn_cancel;
+  }
+  tc.cancel();
+  CHECK(session_cancel.is_cancelled());
+}

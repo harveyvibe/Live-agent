@@ -63,10 +63,13 @@ add_library(snippet_core STATIC
   src/core/research.cpp
   src/core/webpage.cpp
   src/core/ollama_protocol.cpp
+  src/core/openai_protocol.cpp
   src/core/agent.cpp
   src/core/acp.cpp
   src/core/popup_position.cpp
   src/core/markdown.cpp
+  src/core/voice.cpp
+  src/core/skills.cpp
   src/core/latex.cpp
   src/core/text_edit.cpp
 )
@@ -105,8 +108,11 @@ if(SNIPPET_BUILD_APP)
     src/win32/window_capture.cpp
     src/win32/windows_ocr.cpp
     src/win32/ollama_provider.cpp
+    src/win32/openai_provider.cpp
     src/win32/antigravity_provider.cpp
     src/win32/capture_input.cpp
+    src/win32/audio_io.cpp
+    src/win32/voice_sidecar.cpp
   )
   target_link_libraries(snippet_win32
     PUBLIC
@@ -130,6 +136,7 @@ if(SNIPPET_BUILD_APP)
       shlwapi
       version
       msimg32
+      winmm
   )
   snippet_set_warnings(snippet_win32)
 
@@ -142,6 +149,7 @@ if(SNIPPET_BUILD_APP)
     src/ui/window_picker.cpp
     src/ui/settings_dialog.cpp
     src/ui/popup_window.cpp
+    src/ui/voice_bar.cpp
     src/ui/app.cpp
     src/main.cpp
     src/resources/snippet.rc
@@ -182,7 +190,10 @@ if(SNIPPET_BUILD_TESTS)
     tests/test_agent.cpp
     tests/test_acp.cpp
     tests/test_ollama_protocol.cpp
+    tests/test_openai_protocol.cpp
     tests/test_popup_position_markdown.cpp
+    tests/test_voice.cpp
+    tests/test_skills.cpp
     tests/test_latex_text_edit.cpp
   )
   target_link_libraries(snippet_core_tests PRIVATE snippet_core)
