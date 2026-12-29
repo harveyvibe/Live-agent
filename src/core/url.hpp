@@ -7,7 +7,7 @@
 #include <string>
 #include <string_view>
 
-namespace snippet::core::url {
+namespace templlm::core::url {
 
 struct ParsedUrl {
   std::string scheme; // lowercase: "http" or "https"
@@ -54,4 +54,4 @@ struct ParsedUrl {
 // Returns true if input parses as an IPv4 or IPv6 literal.
 [[nodiscard]] bool is_ip_literal(std::string_view host);
 
-} // namespace snippet::core::url
+} // namespace templlm::core::url

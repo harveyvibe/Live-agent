@@ -6,7 +6,7 @@
 #include <string_view>
 #include <vector>
 
-namespace snippet::core {
+namespace templlm::core {
 
 enum class InlineStyle {
   Plain,
@@ -58,4 +58,4 @@ struct MarkdownDocument {
 [[nodiscard]] std::string format_reply_for_copy(std::string_view markdown,
                                                 const std::vector<Source>& sources = {});
 
-} // namespace snippet::core
+} // namespace templlm::core

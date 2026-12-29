@@ -1,10 +1,10 @@
 <img src="assets/icon.svg" width="64" height="64" alt="TempLLM icon">
 
-# TempLLM (Native C++20 Rewrite)
+# TempLLM (Native C++20)
 
-Bản viết lại hoàn toàn bằng **C++20 native cho Windows** của [zavayu/snippet](https://github.com/zavayu/snippet) — không cần Node.js, WebView2 hay Rust runtime. TempLLM kết nối với máy chủ Ollama cục bộ để giải thích, tóm tắt, tinh chỉnh văn bản được chọn, đọc ảnh chụp màn hình/vùng chọn bằng OCR, đính kèm tệp và nghiên cứu web an toàn ngay trong cửa sổ popup nhẹ của Win32.
+Trợ lý AI **C++20 native cho Windows** — không cần Node.js, WebView2 hay Rust runtime. TempLLM kết nối với Antigravity CLI, Ollama cục bộ hoặc bất kỳ API tương thích OpenAI nào để giải thích, tóm tắt, tinh chỉnh văn bản được chọn, đọc ảnh chụp màn hình/vùng chọn bằng OCR, đính kèm tệp, trò chuyện giọng nói và nghiên cứu web an toàn ngay trong cửa sổ popup nhẹ của Win32.
 
-A complete **native C++20 Windows rewrite** of [zavayu/snippet](https://github.com/zavayu/snippet) with zero Node.js, WebView2, or Rust runtime dependencies. TempLLM connects to a local Ollama server to explain, summarize, and refine selected text, run OCR on screen/region/window captures, inspect attached files, and perform SSRF-safe web research from a lightweight DWM-themed Win32 popup.
+A lightweight **native C++20 Windows** AI assistant with zero Node.js, WebView2, or Rust runtime dependencies. TempLLM connects to Antigravity CLI, a local Ollama server, or any OpenAI-compatible API to explain, summarize, and refine selected text, run OCR on screen/region/window captures, inspect attached files, hold voice conversations, and perform SSRF-safe web research from a DWM-themed Win32 popup.
 
 ---
 
@@ -21,8 +21,9 @@ A complete **native C++20 Windows rewrite** of [zavayu/snippet](https://github.c
 | **Agent Tool Loop** | Bounded tool calling (`web_search`, `read_webpage`, `read_attached_file`, max 12 steps) | Implemented |
 | **Voice Chat (Hands-free)** | Dedicated minimal translucent floating pill (`Ctrl+Alt+V`) with live audio waveform, VAD auto-listen, streaming sentence-by-sentence TTS, instant barge-in, and pluggable OpenAI-compatible STT/TTS (`faster-whisper` + `VieNeu-TTS v3 Turbo` VI + `Kokoro` EN) | Implemented |
 | **On-Demand Skills** | Standard `.agents/skills/<name>/SKILL.md` discovery under `%APPDATA%\TempLLM\skills` (0 tokens when empty; read-only skill access when populated) | Implemented |
+| **Live Voice & Screen Sharing** | On-device Vietnamese conversation (Zipformer STT + `gemma4:e2b-it-qat` + Piper TTS) that prepares its answer while you pause; optional screen sharing from the voice bar (`S`), off by default | Implemented |
 | **Prompt Templates** | 18 embedded Markdown prompt templates under `prompts/` compiled into `embedded_prompts.hpp` (including natural spoken Voice persona) | Implemented |
-| **Security & Persistence** | Atomic `settings.json` writes; You.com API key stored only in Windows Credential Manager (`Snippet/You.com`) | Implemented |
+| **Security & Persistence** | Atomic `settings.json` writes; optional API keys stored only in Windows Credential Manager (`TempLLM/You.com`, `TempLLM/OpenAiApiKey`, `TempLLM/VoiceApiKey`) | Implemented |
 | **Desktop Integration** | System tray icon, configurable global hotkeys, single-instance guard, optional sign-in autostart | Implemented |
 | **CLI & CI Verification** | Headless `--version` and `--smoke-test` flags, `doctest` suites, Windows-only CI/CD, Auto-PR workflow, NSIS & portable ZIP | Implemented |
 
@@ -49,10 +50,11 @@ All shortcuts can be customized or cleared (disabled) in Settings (`src/core/set
 ### Runtime
 - **Windows 10 / 11 (x64)** (`_WIN32_WINNT=0x0A00`).
 - **Antigravity CLI** (`agy`), signed in. This is the default backend: chat, screenshots and attached files are sent to Google. Accounts signed in through T3 Code are picked up automatically; set `antigravityDir` in `settings.json` to pin one, or `TEMPLLM_AGY` to point at another executable.
-- *(Alternative backend, Settings > General)* **[Ollama](https://ollama.com)** running locally (default: `http://localhost:11434`). You can override the selected model via the `SNIPPET_OLLAMA_MODEL` environment variable.
-- *(Alternative backend, Settings > General)* **OpenAI-Compatible API**: connect any server implementing `GET /models` and `POST /chat/completions` (streaming SSE or JSON, including OpenAI, OpenRouter, LM Studio, vLLM, llama.cpp, or custom local adapters), with optional API key stored in Windows Credential Manager (`Snippet/OpenAiApiKey`).
+- *(Alternative backend, Settings > General)* **[Ollama](https://ollama.com)** running locally (default: `http://localhost:11434`). You can override the selected model via the `TEMPLLM_OLLAMA_MODEL` environment variable.
+- *(Alternative backend, Settings > General)* **OpenAI-Compatible API**: connect any server implementing `GET /models` and `POST /chat/completions` (streaming SSE or JSON, including OpenAI, OpenRouter, LM Studio, vLLM, llama.cpp, or custom local adapters), with optional API key stored in Windows Credential Manager (`TempLLM/OpenAiApiKey`).
 - *(Optional)* **You.com API key** for keyed REST search (`https://ydc-index.io/v1/search`), stored securely in Windows Credential Manager. Without a key, TempLLM uses the free You.com MCP endpoint (`https://api.you.com/mcp?profile=free`).
 - *(Optional, for Voice Chat)* **Python 3.10+** for the local open-source voice sidecar (`scripts/setup-voice.ps1`), or any OpenAI-compatible `/v1/audio/transcriptions` and `/v1/audio/speech` server configured in **Settings > Voice**. See [`voice/README.md`](voice/README.md).
+- *(Optional, for live voice)* Run `ollama pull gemma4:e2b-it-qat` (about 4 GB). A GPU with 4 GB of VRAM is enough. Live mode understands Vietnamese only; turn it off in **Settings > Voice** for other languages.
 
 ### Build Tools
 - **CMake 3.20+** and **Ninja**
@@ -75,7 +77,7 @@ cmake --build --preset windows-mingw-release
 ctest --preset windows-mingw-release --output-on-failure
 ```
 
-Use `windows-mingw-debug` for debug builds (`SNIPPET_WARNINGS_AS_ERRORS=OFF`).
+Use `windows-mingw-debug` for debug builds (`TEMPLLM_WARNINGS_AS_ERRORS=OFF`).
 
 ### MSVC x64 (Windows)
 
@@ -159,7 +161,7 @@ powershell -ExecutionPolicy Bypass -File scripts\ci.ps1 -Preset windows-msvc-rel
 
 ## Architecture / Kiến trúc
 
-TempLLM is organized into three strict layers: cross-platform core logic (`snippet_core`), the native Windows platform adapter (`snippet_win32`), and the lightweight Win32 UI (`src/ui/` compiled into `TempLLM.exe`).
+TempLLM is organized into three strict layers: cross-platform core logic (`templlm_core`), the native Windows platform adapter (`templlm_win32`), and the lightweight Win32 UI (`src/ui/` compiled into `TempLLM.exe`).
 
 See **[`docs/architecture.md`](docs/architecture.md)** for the dependency diagram, full module breakdown, SSRF/credential security notes, and CI/CD details.
 

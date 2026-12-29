@@ -9,7 +9,7 @@
 #include <cmath>
 #include <cstring>
 
-namespace snippet::core {
+namespace templlm::core {
 namespace {
 
 bool is_loopback(std::string_view endpoint) {
@@ -148,7 +148,7 @@ bool is_abbreviation_before_dot(std::string_view buf, std::size_t dot_pos) {
 }
 
 // Where the opening words of a reply can be cut without waiting for punctuation: before a word that
-// starts a new phrase, or after eight words at the latest. Returns npos while undecided.
+// starts a new phrase, or after five words at the latest. Returns npos while undecided.
 std::size_t opening_phrase_end(std::string_view text) {
   static constexpr std::array<std::string_view, 14> kPhraseStarters = {
       "và", "thì", "là", "nhưng", "vì", "nên", "để", "mà", "do", "khi", "nếu", "với", "bằng", "như",
@@ -161,10 +161,10 @@ std::size_t opening_phrase_end(std::string_view text) {
       return std::string_view::npos; // the last word may still be growing
     if (space > start) {
       const std::string_view word = text.substr(start, space - start);
-      if (words >= 4 &&
+      if (words >= 3 &&
           std::find(kPhraseStarters.begin(), kPhraseStarters.end(), word) != kPhraseStarters.end())
         return start;
-      if (++words == 8)
+      if (++words == 5)
         return space + 1;
     }
     start = space + 1;
@@ -490,6 +490,36 @@ std::string sanitize_for_speech(std::string_view text) {
   while (!out.empty() && out.back() == ' ') {
     out.pop_back();
   }
+
+  // Drop punctuation/symbol-only fragments (e.g. "---", "...", "。") so TTS engines never receive
+  // unpronounceable chunks that produce empty phonemes or HTTP 500 errors.
+  bool has_speakable = false;
+  std::size_t cp_idx = 0;
+  std::uint32_t cp = 0;
+  while (decode_utf8_codepoint(out, cp_idx, cp)) {
+    if (cp < 0x80) {
+      if (std::isalnum(static_cast<unsigned char>(cp))) {
+        has_speakable = true;
+        break;
+      }
+    } else {
+      const bool is_punct_or_symbol =
+          (cp >= 0x2000 && cp <= 0x206F) || // General Punctuation (—, …, quotes)
+          (cp >= 0x2600 && cp <= 0x27BF) || // Misc Symbols & Dingbats
+          (cp >= 0x3000 && cp <= 0x303F) || // CJK Symbols and Punctuation (。, 、, 「」)
+          (cp >= 0xFE00 && cp <= 0xFE0F) || // Variation Selectors
+          (cp >= 0xFF01 && cp <= 0xFF0F) || // Fullwidth ASCII punctuation
+          (cp >= 0xFF1A && cp <= 0xFF20) || (cp >= 0xFF3B && cp <= 0xFF40) ||
+          (cp >= 0xFF5B && cp <= 0xFF65) || (cp >= 0x1F300 && cp <= 0x1FAFF); // Emoji blocks
+      if (!is_punct_or_symbol) {
+        has_speakable = true;
+        break;
+      }
+    }
+  }
+  if (!has_speakable) {
+    return {};
+  }
   return out;
 }
 
@@ -741,4 +771,4 @@ Result<std::vector<std::uint8_t>> synthesize_speech(HttpClient& http, const Voic
 }
 
 } // namespace voice
-} // namespace snippet::core
+} // namespace templlm::core

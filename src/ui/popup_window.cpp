@@ -32,10 +32,10 @@
 #include <sstream>
 #include <windowsx.h>
 
-namespace snippet::ui {
+namespace templlm::ui {
 namespace {
 
-constexpr const wchar_t* kPopupClass = L"SnippetPopupWindowClass";
+constexpr const wchar_t* kPopupClass = L"TempLlmPopupWindowClass";
 
 enum PopupMsg : UINT {
   kMsgStreamDelta = WM_APP + 1,
@@ -1493,4 +1493,4 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(hwnd_, msg, wp, lp);
 }
 
-} // namespace snippet::ui
+} // namespace templlm::ui

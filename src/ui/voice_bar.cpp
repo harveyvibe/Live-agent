@@ -18,7 +18,7 @@
 // Must be included after <objidl.h> when WIN32_LEAN_AND_MEAN is defined.
 #include <gdiplus.h>
 
-namespace snippet::ui {
+namespace templlm::ui {
 namespace {
 
 constexpr const wchar_t* kVoiceBarClass = L"TempLLMVoiceBarClass";
@@ -369,6 +369,7 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
   // time any CLI or cloud backend needs. The configured backend stays as the fallback.
   const std::string live_model = vcfg.live_mode ? vcfg.live_model : std::string();
   bool use_live_model = false;
+  bool all_layers_on_gpu = true; // about twice as fast; settled before the first turn
   auto live_chat = [&](std::vector<core::ChatMessage> messages, std::uint32_t max_tokens,
                        const core::CancellationToken& cancel,
                        const core::GenerationCallback& on_event) -> ChatResult {
@@ -381,6 +382,7 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     request.messages = std::move(messages);
     request.context_tokens = kLiveContextTokens;
     request.max_output_tokens = max_tokens;
+    request.all_layers_on_gpu = all_layers_on_gpu;
     request.keep_alive = "30m"; // reloading takes about 20 s
     return provider.value().stream_chat(request, cancel, on_event, {});
   };
@@ -399,7 +401,11 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     // Loads the weights and leaves the system prompt in the model's cache.
     auto warm = system_messages();
     warm.push_back(user_message("Xin chào", {}));
-    use_live_model = live_chat(std::move(warm), 1, session_cancel, {}).is_ok();
+    use_live_model = live_chat(warm, 1, session_cancel, {}).is_ok();
+    if (!use_live_model && !session_cancel.is_cancelled()) {
+      all_layers_on_gpu = false; // not enough free VRAM: let Ollama decide what fits
+      use_live_model = live_chat(std::move(warm), 1, session_cancel, {}).is_ok();
+    }
     if (session_cancel.is_cancelled())
       return;
   }
@@ -552,6 +558,13 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
         messages.push_back(user_message(text, frame));
         return messages;
       };
+      if (use_live_model) {
+        turn.warm_up = [&, frame](const core::CancellationToken& cancel) {
+          auto messages = history;
+          messages.push_back(user_message({}, frame));
+          (void)live_chat(std::move(messages), 1, cancel, {});
+        };
+      }
       turn.chat = [&](std::vector<core::ChatMessage> messages,
                       const core::CancellationToken& cancel,
                       const core::GenerationCallback& on_event) {
@@ -566,6 +579,16 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
         (void)player_.play_wav(
             wav, cancel, [&](float rms) { audio_level_.store(rms, std::memory_order_relaxed); });
       };
+      if (vcfg.auto_start_sidecar && uses_local_tts) {
+        turn.recover_speech = [&](const core::CancellationToken& cancel) {
+          win32::VoiceSidecarOptions retry;
+          retry.base_url = vcfg.tts_base_url;
+          retry.python_path = vcfg.python_path;
+          if (uses_local_stt)
+            retry.preload_stt = vcfg.stt_model;
+          return sidecar_.ensure_running(retry, cancel, {}).is_ok();
+        };
+      }
       turn.on_stage = [this, self](win32::VoiceTurnStage stage) {
         if (stage == win32::VoiceTurnStage::Speaking)
           update_ui_state(VoiceBarState::Speaking, "Đang nói...");
@@ -655,6 +678,13 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     }
     if (result.user_text.empty())
       continue;
+
+    // Brief cancellable cooldown so that the echo of the reply's tail does not trigger the VAD.
+    for (int i = 0; result.played_audio && i < 10 && !session_cancel.is_cancelled() &&
+                    !paused_.load(std::memory_order_acquire);
+         ++i) {
+      Sleep(25);
+    }
 
     // Commit the turn to bounded in-RAM history. Screen frames are never kept.
     history.push_back(user_message(result.user_text, {}));
@@ -1006,4 +1036,4 @@ LRESULT VoiceBar::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(hwnd_, msg, wp, lp);
 }
 
-} // namespace snippet::ui
+} // namespace templlm::ui

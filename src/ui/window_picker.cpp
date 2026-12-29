@@ -7,10 +7,10 @@
 #include <commctrl.h>
 #include <vector>
 
-namespace snippet::ui {
+namespace templlm::ui {
 namespace {
 
-constexpr const wchar_t* kPickerClass = L"SnippetWindowPickerClass";
+constexpr const wchar_t* kPickerClass = L"TempLlmWindowPickerClass";
 constexpr int kIdFilter = 101;
 constexpr int kIdList = 102;
 constexpr int kIdAttach = 103;
@@ -243,4 +243,4 @@ std::optional<win32::WindowChoice> show_window_picker_modal(HWND owner,
   return st.chosen;
 }
 
-} // namespace snippet::ui
+} // namespace templlm::ui

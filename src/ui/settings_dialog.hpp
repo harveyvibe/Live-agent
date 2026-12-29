@@ -7,11 +7,11 @@
 
 #include <functional>
 
-namespace snippet::ui {
+namespace templlm::ui {
 
 // Opens a modal 4-tab Settings dialog (General, Context, Shortcuts, Appearance).
 // Persists changes atomically via SettingsStore and invokes on_saved when settings change.
 void show_settings_dialog_modal(HWND owner, win32::SettingsStore& store, const ResolvedTheme& theme,
                                 const std::function<void(const core::SettingsSnapshot&)>& on_saved);
 
-} // namespace snippet::ui
+} // namespace templlm::ui

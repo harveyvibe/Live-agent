@@ -6,7 +6,7 @@
 #include <charconv>
 #include <vector>
 
-namespace snippet::core::url {
+namespace templlm::core::url {
 namespace {
 
 bool parse_ipv4_octets(std::string_view ip, std::array<std::uint8_t, 4>& out) {
@@ -505,4 +505,4 @@ bool is_ip_literal(std::string_view host) {
   return parse_ipv6_bytes(host, v6);
 }
 
-} // namespace snippet::core::url
+} // namespace templlm::core::url

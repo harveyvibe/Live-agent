@@ -15,7 +15,7 @@
 #include <iterator>
 #include <thread>
 
-using namespace snippet;
+using namespace templlm;
 using Clock = std::chrono::steady_clock;
 
 namespace {
@@ -57,6 +57,8 @@ int main(int argc, char** argv) {
     request.messages = std::move(messages);
     request.context_tokens = 4096;
     request.max_output_tokens = limit;
+    request.all_layers_on_gpu = true;
+    request.keep_alive = "30m";
     return provider.value().stream_chat(request, cancel, on_event, {});
   };
 
@@ -111,6 +113,7 @@ int main(int argc, char** argv) {
       messages.push_back(user(text));
       return std::optional(messages);
     };
+    turn.warm_up = [&](const core::CancellationToken& token) { (void)chat(opening, 1, token, {}); };
     turn.chat = [&](std::vector<core::ChatMessage> messages, const core::CancellationToken& token,
                     const core::GenerationCallback& on_event) {
       return chat(std::move(messages), 220, token, [&](const core::GenerationEvent& event) {

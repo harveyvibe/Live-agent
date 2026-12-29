@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-using namespace snippet::core;
+using namespace templlm::core;
 
 TEST_CASE("canonical_model_name and normalize_base_url") {
   CHECK(ollama::canonical_model_name("llama3") == "llama3:latest");
@@ -42,8 +42,10 @@ TEST_CASE("Ollama request builders produce expected JSON payloads") {
   limited.context_tokens = 4096;
   limited.max_output_tokens = 220;
   limited.keep_alive = "30m";
+  limited.all_layers_on_gpu = true;
   const auto live = ollama::build_chat_request(limited, {});
   CHECK(live.at("options").at("num_ctx") == 4096u);
+  CHECK(live.at("options").at("num_gpu") == 99);
   CHECK(live.at("options").at("num_predict") == 220u);
   CHECK(live.at("keep_alive") == "30m");
   CHECK(!no_tools.contains("tools"));

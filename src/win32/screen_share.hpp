@@ -6,7 +6,7 @@
 #include <string>
 #include <thread>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 // Periodically captures the monitor under the cursor and keeps only the newest frame in memory.
 // A low rate and small frames are deliberate: every frame costs the vision model prefill time.
@@ -33,4 +33,4 @@ private:
   std::thread worker_;
 };
 
-} // namespace snippet::win32
+} // namespace templlm::win32

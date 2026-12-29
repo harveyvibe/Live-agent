@@ -4,7 +4,7 @@
 
 #include <string>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 namespace {
 
 constexpr const wchar_t* kRunKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -58,4 +58,4 @@ core::Result<void> set_autostart_enabled(bool enabled) {
   return core::Result<void>::ok();
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

@@ -1,43 +1,43 @@
 cmake_minimum_required(VERSION 3.20)
 
-file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" SNIPPET_VERSION_RAW)
-string(STRIP "${SNIPPET_VERSION_RAW}" SNIPPET_VERSION)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" TEMPLLM_VERSION_RAW)
+string(STRIP "${TEMPLLM_VERSION_RAW}" TEMPLLM_VERSION)
 
-project(snippet VERSION ${SNIPPET_VERSION} LANGUAGES C CXX)
+project(templlm VERSION ${TEMPLLM_VERSION} LANGUAGES C CXX)
 
 if(NOT WIN32)
-  message(FATAL_ERROR "Snippet C++ targets Windows only.")
+  message(FATAL_ERROR "TempLLM C++ targets Windows only.")
 endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-option(SNIPPET_BUILD_APP "Build the native Windows GUI application" ON)
-option(SNIPPET_BUILD_TESTS "Build unit and integration tests" ON)
-option(SNIPPET_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+option(TEMPLLM_BUILD_APP "Build the native Windows GUI application" ON)
+option(TEMPLLM_BUILD_TESTS "Build unit and integration tests" ON)
+option(TEMPLLM_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
 include(cmake/CompilerWarnings.cmake)
 
 # Generate embedded prompt header from prompts/*.md.
-set(SNIPPET_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
-set(SNIPPET_PROMPTS_HEADER "${SNIPPET_GENERATED_DIR}/embedded_prompts.hpp")
-file(GLOB_RECURSE SNIPPET_PROMPT_FILES CONFIGURE_DEPENDS
+set(TEMPLLM_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set(TEMPLLM_PROMPTS_HEADER "${TEMPLLM_GENERATED_DIR}/embedded_prompts.hpp")
+file(GLOB_RECURSE TEMPLLM_PROMPT_FILES CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/prompts/*.md"
 )
 
 add_custom_command(
-  OUTPUT "${SNIPPET_PROMPTS_HEADER}"
+  OUTPUT "${TEMPLLM_PROMPTS_HEADER}"
   COMMAND "${CMAKE_COMMAND}"
     -DPROMPT_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/prompts
-    -DPROMPT_OUTPUT_FILE=${SNIPPET_PROMPTS_HEADER}
+    -DPROMPT_OUTPUT_FILE=${TEMPLLM_PROMPTS_HEADER}
     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GeneratePrompts.cmake"
-  DEPENDS ${SNIPPET_PROMPT_FILES} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GeneratePrompts.cmake"
+  DEPENDS ${TEMPLLM_PROMPT_FILES} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GeneratePrompts.cmake"
   COMMENT "Embedding prompt templates into embedded_prompts.hpp"
   VERBATIM
 )
 
-add_custom_target(snippet_generate_prompts DEPENDS "${SNIPPET_PROMPTS_HEADER}")
+add_custom_target(templlm_generate_prompts DEPENDS "${TEMPLLM_PROMPTS_HEADER}")
 
 # Global Windows definitions.
 add_compile_definitions(
@@ -49,7 +49,7 @@ add_compile_definitions(
 )
 
 # Cross-platform core library.
-add_library(snippet_core STATIC
+add_library(templlm_core STATIC
   src/core/utf8.cpp
   src/core/base64.cpp
   src/core/url.cpp
@@ -73,28 +73,28 @@ add_library(snippet_core STATIC
   src/core/latex.cpp
   src/core/text_edit.cpp
 )
-add_dependencies(snippet_core snippet_generate_prompts)
-target_include_directories(snippet_core
+add_dependencies(templlm_core templlm_generate_prompts)
+target_include_directories(templlm_core
   PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    "${SNIPPET_GENERATED_DIR}"
+    "${TEMPLLM_GENERATED_DIR}"
 )
-target_include_directories(snippet_core SYSTEM
+target_include_directories(templlm_core SYSTEM
   PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/third_party"
 )
-target_compile_definitions(snippet_core
+target_compile_definitions(templlm_core
   PUBLIC
-    SNIPPET_VERSION_STR="${PROJECT_VERSION}"
-    SNIPPET_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
-    SNIPPET_VERSION_MINOR=${PROJECT_VERSION_MINOR}
-    SNIPPET_VERSION_PATCH=${PROJECT_VERSION_PATCH}
+    TEMPLLM_VERSION_STR="${PROJECT_VERSION}"
+    TEMPLLM_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
+    TEMPLLM_VERSION_MINOR=${PROJECT_VERSION_MINOR}
+    TEMPLLM_VERSION_PATCH=${PROJECT_VERSION_PATCH}
 )
-snippet_set_warnings(snippet_core)
+templlm_set_warnings(templlm_core)
 
 # Windows native platform layer.
-if(SNIPPET_BUILD_APP)
-  add_library(snippet_win32 STATIC
+if(TEMPLLM_BUILD_APP)
+  add_library(templlm_win32 STATIC
     src/win32/win_utils.cpp
     src/win32/winhttp_client.cpp
     src/win32/credentials.cpp
@@ -116,9 +116,9 @@ if(SNIPPET_BUILD_APP)
     src/win32/voice_turn.cpp
     src/win32/screen_share.cpp
   )
-  target_link_libraries(snippet_win32
+  target_link_libraries(templlm_win32
     PUBLIC
-      snippet_core
+      templlm_core
       user32
       gdi32
       gdiplus
@@ -140,10 +140,10 @@ if(SNIPPET_BUILD_APP)
       msimg32
       winmm
   )
-  snippet_set_warnings(snippet_win32)
+  templlm_set_warnings(templlm_win32)
 
   # Native Win32 UI executable.
-  add_executable(snippet WIN32
+  add_executable(templlm WIN32
     src/ui/theme.cpp
     src/ui/tray_icon.cpp
     src/ui/rich_markdown.cpp
@@ -154,34 +154,34 @@ if(SNIPPET_BUILD_APP)
     src/ui/voice_bar.cpp
     src/ui/app.cpp
     src/main.cpp
-    src/resources/snippet.rc
+    src/resources/templlm.rc
   )
-  target_include_directories(snippet PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/resources")
-  set_target_properties(snippet PROPERTIES OUTPUT_NAME TempLLM)
-  target_link_libraries(snippet PRIVATE snippet_win32)
-  snippet_set_warnings(snippet)
+  target_include_directories(templlm PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/resources")
+  set_target_properties(templlm PROPERTIES OUTPUT_NAME TempLLM)
+  target_link_libraries(templlm PRIVATE templlm_win32)
+  templlm_set_warnings(templlm)
 
   if(MINGW)
-    target_link_options(snippet PRIVATE
+    target_link_options(templlm PRIVATE
       -static
       -static-libgcc
       -static-libstdc++
       $<$<CONFIG:Release>:-s>
     )
   elseif(MSVC)
-    target_link_options(snippet PRIVATE /SUBSYSTEM:WINDOWS /MANIFEST:NO)
+    target_link_options(templlm PRIVATE /SUBSYSTEM:WINDOWS /MANIFEST:NO)
     if(CMAKE_BUILD_TYPE STREQUAL "Release")
-      target_compile_options(snippet PRIVATE /O2 /GL)
-      target_link_options(snippet PRIVATE /LTCG)
+      target_compile_options(templlm PRIVATE /O2 /GL)
+      target_link_options(templlm PRIVATE /LTCG)
     endif()
   endif()
 endif()
 
 # Tests via CTest + doctest.
-if(SNIPPET_BUILD_TESTS)
+if(TEMPLLM_BUILD_TESTS)
   enable_testing()
 
-  add_executable(snippet_core_tests
+  add_executable(templlm_core_tests
     tests/test_main.cpp
     tests/test_templates.cpp
     tests/test_settings.cpp
@@ -198,32 +198,32 @@ if(SNIPPET_BUILD_TESTS)
     tests/test_skills.cpp
     tests/test_latex_text_edit.cpp
   )
-  target_link_libraries(snippet_core_tests PRIVATE snippet_core)
-  target_compile_definitions(snippet_core_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
-  snippet_set_warnings(snippet_core_tests)
-  add_test(NAME snippet_core_tests COMMAND snippet_core_tests)
+  target_link_libraries(templlm_core_tests PRIVATE templlm_core)
+  target_compile_definitions(templlm_core_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
+  templlm_set_warnings(templlm_core_tests)
+  add_test(NAME templlm_core_tests COMMAND templlm_core_tests)
 
-  if(SNIPPET_BUILD_APP)
-    add_executable(snippet_win32_tests
+  if(TEMPLLM_BUILD_APP)
+    add_executable(templlm_win32_tests
       tests/test_main.cpp
       tests/test_win32_smoke.cpp
     )
-    target_link_libraries(snippet_win32_tests PRIVATE snippet_win32)
-    target_compile_definitions(snippet_win32_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
-    snippet_set_warnings(snippet_win32_tests)
+    target_link_libraries(templlm_win32_tests PRIVATE templlm_win32)
+    target_compile_definitions(templlm_win32_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
+    templlm_set_warnings(templlm_win32_tests)
     if(MINGW)
-      target_link_options(snippet_win32_tests PRIVATE
+      target_link_options(templlm_win32_tests PRIVATE
         -static
         -static-libgcc
         -static-libstdc++
       )
     endif()
-    add_test(NAME snippet_win32_tests COMMAND snippet_win32_tests)
+    add_test(NAME templlm_win32_tests COMMAND templlm_win32_tests)
 
     # Manual benchmark: needs a running voice sidecar and Ollama, so it is not part of ctest.
     add_executable(voice_latency EXCLUDE_FROM_ALL tests/voice_latency.cpp)
-    target_link_libraries(voice_latency PRIVATE snippet_win32)
-    snippet_set_warnings(voice_latency)
+    target_link_libraries(voice_latency PRIVATE templlm_win32)
+    templlm_set_warnings(voice_latency)
     if(MINGW)
       target_link_options(voice_latency PRIVATE -static -static-libgcc -static-libstdc++)
     endif()

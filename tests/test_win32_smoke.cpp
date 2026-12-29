@@ -62,6 +62,9 @@ public:
 
   [[nodiscard]] std::string base_url() const { return "http://127.0.0.1:" + std::to_string(port_); }
 
+  std::atomic<int> speech_failures{0};
+  std::atomic<std::size_t> speech_bytes{60};
+
 private:
   void serve() {
     while (!stop_.load()) {
@@ -109,8 +112,16 @@ private:
       } else if (request_line.find("POST /v1/audio/transcriptions ") == 0) {
         body = R"({"text":"xin chao"})";
       } else if (request_line.find("POST /v1/audio/speech ") == 0) {
+        if (speech_failures > 0) {
+          --speech_failures;
+          const std::string failed = "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n"
+                                     "Connection: close\r\n\r\n";
+          send(client, failed.data(), static_cast<int>(failed.size()), 0);
+          closesocket(client);
+          continue;
+        }
         content_type = "audio/wav";
-        body = "RIFFdemo";
+        body = std::string(speech_bytes, 'x');
       } else if (request_line.find("GET /v1/models ") == 0) {
         if (req.find("Authorization: Bearer test-token") == std::string::npos) {
           const std::string unauth =
@@ -165,9 +176,9 @@ private:
   std::thread thread_;
 };
 
-snippet::win32::BgraImage make_solid_image(std::uint32_t w, std::uint32_t h, std::uint8_t b,
+templlm::win32::BgraImage make_solid_image(std::uint32_t w, std::uint32_t h, std::uint8_t b,
                                            std::uint8_t g, std::uint8_t r) {
-  snippet::win32::BgraImage img;
+  templlm::win32::BgraImage img;
   img.width = w;
   img.height = h;
   img.pixels.resize(static_cast<std::size_t>(w) * h * 4);
@@ -183,32 +194,32 @@ snippet::win32::BgraImage make_solid_image(std::uint32_t w, std::uint32_t h, std
 } // namespace
 
 TEST_CASE("win32 hotkey modifier mapping and shortcut parsing") {
-  auto sc = snippet::core::parse_shortcut("Ctrl+Shift+Space");
+  auto sc = templlm::core::parse_shortcut("Ctrl+Shift+Space");
   REQUIRE(sc.is_ok());
-  const UINT mods = snippet::win32::to_win32_modifiers(sc.value().modifiers);
+  const UINT mods = templlm::win32::to_win32_modifiers(sc.value().modifiers);
   CHECK((mods & MOD_CONTROL) != 0);
   CHECK((mods & MOD_SHIFT) != 0);
   CHECK((mods & MOD_NOREPEAT) != 0);
   CHECK(sc.value().vk_code == VK_SPACE);
 
-  auto alt = snippet::core::parse_shortcut("Alt+G");
+  auto alt = templlm::core::parse_shortcut("Alt+G");
   REQUIRE(alt.is_ok());
-  CHECK((snippet::win32::to_win32_modifiers(alt.value().modifiers) & MOD_ALT) != 0);
+  CHECK((templlm::win32::to_win32_modifiers(alt.value().modifiers) & MOD_ALT) != 0);
   CHECK(alt.value().vk_code == 'G');
 }
 
 TEST_CASE("win32 settings store round-trips atomically in temp dir") {
   const auto dir = std::filesystem::temp_directory_path() /
-                   (L"snippet-settings-test-" + std::to_wstring(GetCurrentProcessId()));
+                   (L"templlm-settings-test-" + std::to_wstring(GetCurrentProcessId()));
   std::filesystem::remove_all(dir);
   const auto file = dir / L"settings.json";
 
-  auto store_res = snippet::win32::SettingsStore::load_from(file);
+  auto store_res = templlm::win32::SettingsStore::load_from(file);
   REQUIRE(store_res.is_ok());
   auto& store = store_res.value();
 
-  snippet::core::AppConfig cfg;
-  cfg.backend = snippet::core::Backend::Ollama;
+  templlm::core::AppConfig cfg;
+  cfg.backend = templlm::core::Backend::Ollama;
   cfg.ollama_base_url = "http://localhost:11434/";
   cfg.model = "qwen2.5:7b";
   cfg.thinking = true;
@@ -221,7 +232,7 @@ TEST_CASE("win32 settings store round-trips atomically in temp dir") {
   CHECK(saved.value().config.thinking == true);
   CHECK(saved.value().config.web_search_enabled == false);
 
-  auto reloaded = snippet::win32::SettingsStore::load_from(file);
+  auto reloaded = templlm::win32::SettingsStore::load_from(file);
   REQUIRE(reloaded.is_ok());
   auto snap = reloaded.value().snapshot();
   REQUIRE(snap.is_ok());
@@ -232,27 +243,27 @@ TEST_CASE("win32 settings store round-trips atomically in temp dir") {
 }
 
 TEST_CASE("win32 credential key validation rejects invalid inputs") {
-  CHECK(snippet::core::validate_search_api_key("valid-key-123").is_ok());
-  CHECK(snippet::core::validate_search_api_key("has space").is_err());
-  CHECK(snippet::core::validate_search_api_key("line1\nline2").is_err());
-  CHECK(snippet::core::validate_search_api_key(std::string(4097, 'a')).is_err());
-  auto empty = snippet::core::validate_search_api_key("   ");
+  CHECK(templlm::core::validate_search_api_key("valid-key-123").is_ok());
+  CHECK(templlm::core::validate_search_api_key("has space").is_err());
+  CHECK(templlm::core::validate_search_api_key("line1\nline2").is_err());
+  CHECK(templlm::core::validate_search_api_key(std::string(4097, 'a')).is_err());
+  auto empty = templlm::core::validate_search_api_key("   ");
   REQUIRE(empty.is_ok());
   CHECK(!empty.value().has_value());
 }
 
 TEST_CASE("win32 GDI+ resize, PNG encode, and Base64 round-trip") {
   auto img = make_solid_image(2400, 1200, 200, 100, 50);
-  const auto [sw, sh] = snippet::win32::compute_scaled_dimensions(img.width, img.height, 1920);
+  const auto [sw, sh] = templlm::win32::compute_scaled_dimensions(img.width, img.height, 1920);
   CHECK(sw == 1920);
   CHECK(sh == 960);
 
-  auto resized = snippet::win32::resize_bgra(img, 320, 160);
+  auto resized = templlm::win32::resize_bgra(img, 320, 160);
   REQUIRE(resized.is_ok());
   CHECK(resized.value().width == 320);
   CHECK(resized.value().height == 160);
 
-  auto png = snippet::win32::encode_png_bytes(resized.value());
+  auto png = templlm::win32::encode_png_bytes(resized.value());
   REQUIRE(png.is_ok());
   REQUIRE(png.value().size() > 8);
   CHECK(png.value()[0] == 0x89);
@@ -260,49 +271,49 @@ TEST_CASE("win32 GDI+ resize, PNG encode, and Base64 round-trip") {
   CHECK(png.value()[2] == 'N');
   CHECK(png.value()[3] == 'G');
 
-  const std::string b64 = snippet::core::base64::encode(png.value());
-  auto decoded = snippet::core::base64::decode(b64);
+  const std::string b64 = templlm::core::base64::encode(png.value());
+  auto decoded = templlm::core::base64::decode(b64);
   REQUIRE(decoded.is_ok());
   CHECK(decoded.value() == png.value());
 }
 
 TEST_CASE("win32 OCR image preparation geometry matches TempLLM limits") {
   auto tiny = make_solid_image(100, 24, 255, 255, 255);
-  auto tiny_prep = snippet::win32::prepare_ocr_image(tiny, 2048);
+  auto tiny_prep = templlm::win32::prepare_ocr_image(tiny, 2048);
   REQUIRE(tiny_prep.is_ok());
   CHECK(tiny_prep.value().width == 150);
   CHECK(tiny_prep.value().height == 80);
 
   auto large = make_solid_image(3840, 2160, 0, 0, 0);
-  auto large_prep = snippet::win32::prepare_ocr_image(large, 2048);
+  auto large_prep = templlm::win32::prepare_ocr_image(large, 2048);
   REQUIRE(large_prep.is_ok());
   CHECK(large_prep.value().width == 2048);
   CHECK(large_prep.value().height == 1152);
 }
 
 TEST_CASE("win32 selection normalization and replacement validation") {
-  auto [norm, trunc] = snippet::win32::normalize_selection_text("Hello world");
+  auto [norm, trunc] = templlm::win32::normalize_selection_text("Hello world");
   CHECK(norm == "Hello world");
   CHECK(!trunc);
 
   const std::string huge(20005, 'a');
-  auto [norm_huge, trunc_huge] = snippet::win32::normalize_selection_text(huge);
-  CHECK(norm_huge.size() == snippet::win32::kMaxSelectionChars);
+  auto [norm_huge, trunc_huge] = templlm::win32::normalize_selection_text(huge);
+  CHECK(norm_huge.size() == templlm::win32::kMaxSelectionChars);
   CHECK(trunc_huge);
 
-  CHECK(snippet::win32::validate_replacement_text("Valid\nline 2").is_ok());
-  CHECK(snippet::win32::validate_replacement_text("   ").is_err());
-  CHECK(snippet::win32::validate_replacement_text(std::string("bad\0text", 8)).is_err());
-  CHECK(snippet::win32::validate_replacement_text(std::string(32001, 'x')).is_err());
-  CHECK(snippet::win32::to_windows_crlf("a\nb\r\nc\rd") == "a\r\nb\r\nc\r\nd");
+  CHECK(templlm::win32::validate_replacement_text("Valid\nline 2").is_ok());
+  CHECK(templlm::win32::validate_replacement_text("   ").is_err());
+  CHECK(templlm::win32::validate_replacement_text(std::string("bad\0text", 8)).is_err());
+  CHECK(templlm::win32::validate_replacement_text(std::string(32001, 'x')).is_err());
+  CHECK(templlm::win32::to_windows_crlf("a\nb\r\nc\rd") == "a\r\nb\r\nc\r\nd");
 }
 
 TEST_CASE("win32 WinHttpClient and OllamaProvider loopback integration") {
-  REQUIRE(snippet::win32::WinHttpClient::verify_session_available());
+  REQUIRE(templlm::win32::WinHttpClient::verify_session_available());
 
   LoopbackHttpServer server;
-  snippet::win32::WinHttpClient http;
-  auto prov_res = snippet::win32::OllamaProvider::create(http, server.base_url());
+  templlm::win32::WinHttpClient http;
+  auto prov_res = templlm::win32::OllamaProvider::create(http, server.base_url());
   REQUIRE(prov_res.is_ok());
   auto& provider = prov_res.value();
 
@@ -311,7 +322,7 @@ TEST_CASE("win32 WinHttpClient and OllamaProvider loopback integration") {
   REQUIRE(models.value().size() == 2);
   CHECK(models.value()[0].name == "llama3.2:latest");
 
-  snippet::core::CancellationToken cancel;
+  templlm::core::CancellationToken cancel;
   auto tools_ok = provider.supports_tools("qwen2.5:7b", cancel);
   REQUIRE(tools_ok.is_ok());
   CHECK(tools_ok.value() == true);
@@ -320,14 +331,14 @@ TEST_CASE("win32 WinHttpClient and OllamaProvider loopback integration") {
   REQUIRE(vision_ok.is_ok());
   CHECK(vision_ok.value() == true);
 
-  snippet::core::GenerationRequest req;
+  templlm::core::GenerationRequest req;
   req.model = "qwen2.5:7b";
   req.messages.push_back(
-      {snippet::core::ChatRole::User, "hi", std::nullopt, {}, std::nullopt, std::nullopt});
+      {templlm::core::ChatRole::User, "hi", std::nullopt, {}, std::nullopt, std::nullopt});
   std::string streamed;
   auto reply = provider.stream_chat(req, cancel,
-                                    [&](const snippet::core::GenerationEvent& ev) {
-                                      if (ev.kind == snippet::core::GenerationEventKind::Delta)
+                                    [&](const templlm::core::GenerationEvent& ev) {
+                                      if (ev.kind == templlm::core::GenerationEventKind::Delta)
                                         streamed.append(ev.text);
                                     },
                                     {});
@@ -336,7 +347,7 @@ TEST_CASE("win32 WinHttpClient and OllamaProvider loopback integration") {
   CHECK(reply.value().content == "Hello WinHTTP!");
 
   // Chunks are delivered as they arrive, not once the response (2 s here) is complete.
-  snippet::core::HttpRequest drip_req;
+  templlm::core::HttpRequest drip_req;
   drip_req.url = server.base_url() + "/api/slow";
   const ULONGLONG drip_start = GetTickCount64();
   ULONGLONG first_chunk_ms = 0;
@@ -349,29 +360,29 @@ TEST_CASE("win32 WinHttpClient and OllamaProvider loopback integration") {
   CHECK(first_chunk_ms < 1000);
 
   // Cancellation aborts an in-flight slow HTTP stream promptly.
-  snippet::core::CancellationToken slow_cancel;
+  templlm::core::CancellationToken slow_cancel;
   std::thread canceller([slow_cancel]() {
     Sleep(120);
     slow_cancel.cancel();
   });
-  snippet::core::HttpRequest slow_req;
+  templlm::core::HttpRequest slow_req;
   slow_req.method = "GET";
   slow_req.url = server.base_url() + "/api/slow";
   slow_req.timeout_ms = 5000;
   auto slow_res = http.send_stream(slow_req, slow_cancel, [](std::string_view) { return true; });
   canceller.join();
   REQUIRE(slow_res.is_err());
-  CHECK(slow_res.error().kind == snippet::core::HttpError::Kind::Cancelled);
+  CHECK(slow_res.error().kind == templlm::core::HttpError::Kind::Cancelled);
 }
 
 TEST_CASE("win32 OpenAiProvider loopback SSE, JSON fallback, and Bearer auth integration") {
-  REQUIRE(snippet::win32::WinHttpClient::verify_session_available());
+  REQUIRE(templlm::win32::WinHttpClient::verify_session_available());
 
   LoopbackHttpServer server;
-  snippet::win32::WinHttpClient http;
+  templlm::win32::WinHttpClient http;
 
   // Missing token fails with 401.
-  auto unauth_prov = snippet::win32::OpenAiProvider::create(http, server.base_url() + "/v1");
+  auto unauth_prov = templlm::win32::OpenAiProvider::create(http, server.base_url() + "/v1");
   REQUIRE(unauth_prov.is_ok());
   auto unauth_models = unauth_prov.value().list_models();
   REQUIRE(unauth_models.is_err());
@@ -379,7 +390,7 @@ TEST_CASE("win32 OpenAiProvider loopback SSE, JSON fallback, and Bearer auth int
 
   // Valid Bearer token lists models and streams SSE chat.
   auto prov_res =
-      snippet::win32::OpenAiProvider::create(http, server.base_url() + "/v1/", "test-token");
+      templlm::win32::OpenAiProvider::create(http, server.base_url() + "/v1/", "test-token");
   REQUIRE(prov_res.is_ok());
   auto& provider = prov_res.value();
 
@@ -388,15 +399,15 @@ TEST_CASE("win32 OpenAiProvider loopback SSE, JSON fallback, and Bearer auth int
   REQUIRE(models.value().size() == 2u);
   CHECK(models.value()[0].name == "demo-model-1");
 
-  snippet::core::CancellationToken cancel;
-  snippet::core::GenerationRequest req;
+  templlm::core::CancellationToken cancel;
+  templlm::core::GenerationRequest req;
   req.model = "demo-model-1";
   req.messages.push_back(
-      {snippet::core::ChatRole::User, "hi", std::nullopt, {}, std::nullopt, std::nullopt});
+      {templlm::core::ChatRole::User, "hi", std::nullopt, {}, std::nullopt, std::nullopt});
   std::string streamed;
   auto reply = provider.stream_chat(req, cancel,
-                                    [&](const snippet::core::GenerationEvent& ev) {
-                                      if (ev.kind == snippet::core::GenerationEventKind::Delta)
+                                    [&](const templlm::core::GenerationEvent& ev) {
+                                      if (ev.kind == templlm::core::GenerationEventKind::Delta)
                                         streamed.append(ev.text);
                                     },
                                     {});
@@ -405,13 +416,13 @@ TEST_CASE("win32 OpenAiProvider loopback SSE, JSON fallback, and Bearer auth int
   CHECK(reply.value().content == "Hello OpenAI!");
 
   // Non-streaming JSON fallback endpoint works seamlessly too.
-  auto json_prov = snippet::win32::OpenAiProvider::create(http, server.base_url() + "/v1-json");
+  auto json_prov = templlm::win32::OpenAiProvider::create(http, server.base_url() + "/v1-json");
   REQUIRE(json_prov.is_ok());
   std::string non_streamed;
   auto json_reply =
       json_prov.value().stream_chat(req, cancel,
-                                    [&](const snippet::core::GenerationEvent& ev) {
-                                      if (ev.kind == snippet::core::GenerationEventKind::Delta)
+                                    [&](const templlm::core::GenerationEvent& ev) {
+                                      if (ev.kind == templlm::core::GenerationEventKind::Delta)
                                         non_streamed.append(ev.text);
                                     },
                                     {});
@@ -421,7 +432,7 @@ TEST_CASE("win32 OpenAiProvider loopback SSE, JSON fallback, and Bearer auth int
 }
 
 TEST_CASE("voice turn stays silent until the gate opens and drops cancelled replies") {
-  using namespace snippet;
+  using namespace templlm;
   LoopbackHttpServer server;
   std::atomic<int> clips{0};
   std::atomic<bool> generated{false};
@@ -443,7 +454,7 @@ TEST_CASE("voice turn stays silent until the gate opens and drops cancelled repl
     return core::Result<core::ChatMessage, core::ProviderError>::ok(reply);
   };
   turn.play = [&](const std::vector<std::uint8_t>& wav, const core::CancellationToken&) {
-    CHECK(wav.size() == 8u);
+    CHECK(wav.size() == 60u);
     ++clips;
   };
   const std::vector<std::int16_t> samples(160, 1000);
@@ -475,10 +486,44 @@ TEST_CASE("voice turn stays silent until the gate opens and drops cancelled repl
     worker.join();
     CHECK(clips == 0);
   }
+
+  win32::PlaybackGate open_gate;
+  open_gate.open();
+  int recoveries = 0;
+
+  SUBCASE("a failed speech server is recovered once and the sentence is retried") {
+    server.speech_failures = 1;
+    turn.recover_speech = [&](const core::CancellationToken&) { return ++recoveries > 0; };
+    const auto result = win32::run_voice_turn(turn, samples, 16000, open_gate, {});
+    CHECK(recoveries == 1);
+    CHECK(clips == 2);
+    CHECK(result.error.empty());
+  }
+
+  SUBCASE("a speech failure is an error only when nothing was played") {
+    server.speech_failures = 1;
+    auto result = win32::run_voice_turn(turn, samples, 16000, open_gate, {});
+    CHECK(clips == 1);
+    CHECK(result.error.empty());
+
+    server.speech_failures = 100;
+    turn.recover_speech = [&](const core::CancellationToken&) { return ++recoveries > 0; };
+    result = win32::run_voice_turn(turn, samples, 16000, open_gate, {});
+    CHECK(recoveries == 1);
+    CHECK_FALSE(result.played_audio);
+    CHECK_FALSE(result.error.empty());
+  }
+
+  SUBCASE("a clip with only a WAV header is skipped") {
+    server.speech_bytes = 44;
+    const auto result = win32::run_voice_turn(turn, samples, 16000, open_gate, {});
+    CHECK(clips == 0);
+    CHECK_FALSE(result.played_audio);
+  }
 }
 
 TEST_CASE("screen share keeps no frame once stopped") {
-  snippet::win32::ScreenShare share;
+  templlm::win32::ScreenShare share;
   CHECK_FALSE(share.active());
   share.start(50, 64);
   CHECK(share.active());

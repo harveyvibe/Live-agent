@@ -2,7 +2,7 @@
 
 #include "core/utf8.hpp"
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 namespace {
 
 core::ProviderError map_http_error(const core::HttpError& err) {
@@ -240,4 +240,4 @@ OpenAiProvider::stream_ocr(const std::string& /*model*/, const std::string& /*im
       "Ollama OCR needs the Ollama backend. Switch OCR Engine to Windows OCR in Settings."));
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

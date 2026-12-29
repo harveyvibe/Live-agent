@@ -13,7 +13,7 @@
 #include <string_view>
 #include <vector>
 
-namespace snippet::core::acp {
+namespace templlm::core::acp {
 
 inline constexpr std::string_view kAgentName = "templlm";
 inline constexpr std::string_view kVoiceAgentName = "templlm-voice";
@@ -63,4 +63,4 @@ struct Message {
 // Refuses whatever the agent asks of the client.
 [[nodiscard]] std::string refusal_line(const Message& request);
 
-} // namespace snippet::core::acp
+} // namespace templlm::core::acp

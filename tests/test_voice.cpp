@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-using namespace snippet::core;
+using namespace templlm::core;
 
 namespace {
 
@@ -128,6 +128,12 @@ TEST_CASE("sanitize_for_speech strips markdown, code fences, links, and LaTeX") 
   CHECK(clean.find('$') == std::string::npos);
   CHECK(clean.find("Chào bạn") != std::string::npos);
   CHECK(clean.find("tài liệu") != std::string::npos);
+
+  // Punctuation/symbol-only fragments must sanitize to empty so TTS is not invoked on them.
+  CHECK(voice::sanitize_for_speech("---").empty());
+  CHECK(voice::sanitize_for_speech("...").empty());
+  CHECK(voice::sanitize_for_speech("。").empty());
+  CHECK(voice::sanitize_for_speech("! ? -").empty());
 }
 
 TEST_CASE("SentenceChunker streams natural sentences without splitting decimals or abbreviations") {
@@ -163,16 +169,16 @@ TEST_CASE("Eager SentenceChunker speaks the first clause early, then whole sente
 
   // Without punctuation, break before a new phrase, and never inside a half-streamed word.
   voice::SentenceChunker phrase(true);
-  CHECK(phrase.push("Bầu trời có màu xanh l").empty());
+  CHECK(phrase.push("Trời có màu xanh l").empty());
   const auto opening = phrase.push("à do ánh sáng");
   REQUIRE(opening.size() == 1u);
-  CHECK(opening[0] == "Bầu trời có màu xanh");
+  CHECK(opening[0] == "Trời có màu xanh");
   CHECK(phrase.push(" bị tán xạ khi đi qua khí quyển của chúng ta").empty());
 
   voice::SentenceChunker capped(true);
-  const auto eight = capped.push("một hai ba bốn năm sáu bảy tám chín mười");
-  REQUIRE(eight.size() == 1u);
-  CHECK(eight[0] == "một hai ba bốn năm sáu bảy tám");
+  const auto five = capped.push("một hai ba bốn năm sáu bảy tám chín mười");
+  REQUIRE(five.size() == 1u);
+  CHECK(five[0] == "một hai ba bốn năm");
 }
 
 TEST_CASE("live_profile switches only the bundled local engines") {

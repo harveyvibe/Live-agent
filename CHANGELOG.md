@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.11.0
+
+- Voice chat has a live mode, on by default (Settings > Voice): speech recognition, the model (`gemma4:e2b-it-qat` through Ollama) and the voice all run on this computer. It starts answering during a short pause, stays silent until the pause is clearly the end of the turn, and drops the answer if you keep talking. If the live model is not installed, the configured backend answers instead. Live mode recognizes Vietnamese only.
+- The voice bar can share the screen (screen button or `S`). It is off by default, the button stays red while sharing, and frames are never written to disk. They go to whichever model answers: the live model on this computer, or the configured backend (possibly a cloud service) when live mode is off or its model is missing.
+- Fixed streamed replies arriving in 16 KB blocks instead of word by word, in the popup as well as in voice chat.
+- `scripts/setup-voice.ps1` must be run again to install the live speech models.
+
 ## v0.10.0
 
 - Added native LaTeX math rendering (`$...$`, `\(...\)`, `$$...$$`, `\[...\]`) with a C++20 AST parser and 2D GDI+ layout for fractions, roots, scripts, big operators with limits, matrices/cases, accents, and Greek/math symbols.
@@ -14,17 +21,17 @@
 
 ## v0.8.0
 
-- Renamed the app from Snippet to TempLLM. Settings are copied from `%APPDATA%\com.snippet.app` on first run.
+- Renamed the app to TempLLM.
 - Popup reduced to the chat: removed the New, Capture, Settings, close, Explain, Summarize, Refine, Research, Copy, Replace and Retry buttons. `Esc` closes it; hotkeys and the tray menu are unchanged.
 - Popup is translucent (`appearance.opacity`, default 85).
 
 ## v0.7.0
 
-- Complete native C++20 rewrite of [zavayu/snippet](https://github.com/zavayu/snippet) for Windows with zero Node.js, WebView2, or Rust runtime dependencies.
+- Initial native C++20 release for Windows with zero Node.js, WebView2, or Rust runtime dependencies.
 - Added modular architecture:
-  - `snippet_core`: cross-platform C++20 domain library (prompts, settings, appearance, conversations, attachments, You.com MCP/REST research, SSRF-safe HTML-to-Markdown webpage reader, bounded agent loop, Ollama NDJSON/OCR protocol, Markdown parser, popup positioning, timing trace).
-  - `snippet_win32`: native Windows platform layer (WinHTTP streaming with cancellation & DNS validation, Credential Manager, UIA/IAccessible/Clipboard selection capture & one-use replacement, GDI+ screen/region/window capture, Windows OCR bridge, autostart, single-instance guard, global hotkeys).
-  - `snippet_ui`: native DWM-themed Win32 popup, RichEdit 4.1 Markdown viewer, system tray icon, region capture overlay, window picker, and tabbed settings dialog.
+  - `templlm_core`: cross-platform C++20 domain library (prompts, settings, appearance, conversations, attachments, You.com MCP/REST research, SSRF-safe HTML-to-Markdown webpage reader, bounded agent loop, Ollama NDJSON/OCR protocol, Markdown parser, popup positioning, timing trace).
+  - `templlm_win32`: native Windows platform layer (WinHTTP streaming with cancellation & DNS validation, Credential Manager, UIA/IAccessible/Clipboard selection capture & one-use replacement, GDI+ screen/region/window capture, Windows OCR bridge, autostart, single-instance guard, global hotkeys).
+  - `templlm_ui`: native DWM-themed Win32 popup, RichEdit 4.1 Markdown viewer, system tray icon, region capture overlay, window picker, and tabbed settings dialog.
 - Added headless CLI flags `--version` and `--smoke-test` for CI verification.
 - Added full CI/CD pipeline:
   - CMake + CMakePresets (`windows-mingw-release/debug`, `windows-msvc-release/debug`, `linux-core-asan`).

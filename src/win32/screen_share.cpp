@@ -6,7 +6,7 @@
 
 #include <chrono>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 ScreenShare::~ScreenShare() {
   stop();
@@ -66,4 +66,4 @@ void ScreenShare::run(std::uint32_t interval_ms, std::uint32_t max_edge) {
   }
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

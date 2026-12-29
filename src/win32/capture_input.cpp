@@ -5,7 +5,7 @@
 
 #include "win32/windows_ocr.hpp"
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 namespace {
 
 void replace_first(std::string& target, std::string_view from, std::string_view to) {
@@ -114,4 +114,4 @@ prepare_capture_input(core::LlmProvider& provider, core::GenerationRequest& requ
   return apply_ocr_text(request.messages, vision, text);
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

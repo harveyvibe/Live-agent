@@ -6,7 +6,7 @@
 #include <doctest/doctest.h>
 #include <string>
 
-using namespace snippet::core;
+using namespace templlm::core;
 
 namespace {
 

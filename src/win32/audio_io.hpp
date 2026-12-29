@@ -9,7 +9,7 @@
 #include <span>
 #include <vector>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 struct VadOptions {
   std::uint32_t sample_rate = 16000;
@@ -91,4 +91,4 @@ private:
   std::unique_ptr<Impl> impl_;
 };
 
-} // namespace snippet::win32
+} // namespace templlm::win32

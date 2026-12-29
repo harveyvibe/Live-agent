@@ -9,7 +9,7 @@
 #include <string>
 #include <string_view>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 // Concrete OpenAI-compatible HTTP provider using any core::HttpClient (WinHttpClient in
 // production, mock client in tests). Works with any server implementing GET /models and
@@ -58,4 +58,4 @@ private:
   core::TimingTrace trace_;
 };
 
-} // namespace snippet::win32
+} // namespace templlm::win32

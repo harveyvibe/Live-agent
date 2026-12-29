@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <chrono>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 namespace {
 
 namespace fs = std::filesystem;
@@ -263,8 +263,17 @@ VoiceSidecar::ensure_running(const VoiceSidecarOptions& opts, const core::Cancel
     SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
     HANDLE nul_in = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit,
                                 OPEN_EXISTING, 0, nullptr);
-    HANDLE nul_out = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                 &inherit, OPEN_EXISTING, 0, nullptr);
+    std::error_code log_ec;
+    const fs::path log_dir = app_config_dir();
+    fs::create_directories(log_dir, log_ec);
+    const fs::path log_file = log_dir / L"voice-sidecar.log";
+    HANDLE log_out =
+        CreateFileW(log_file.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit,
+                    CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (log_out == INVALID_HANDLE_VALUE) {
+      log_out = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit,
+                            OPEN_EXISTING, 0, nullptr);
+    }
 
     std::wstring command = quoted(python_exe) + L" " + quoted(script_file) +
                            L" --host 127.0.0.1 --port " + std::to_wstring(port);
@@ -278,11 +287,11 @@ VoiceSidecar::ensure_running(const VoiceSidecarOptions& opts, const core::Cancel
 
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
-    if (nul_in != INVALID_HANDLE_VALUE && nul_out != INVALID_HANDLE_VALUE) {
+    if (nul_in != INVALID_HANDLE_VALUE && log_out != INVALID_HANDLE_VALUE) {
       startup.dwFlags = STARTF_USESTDHANDLES;
       startup.hStdInput = nul_in;
-      startup.hStdOutput = nul_out;
-      startup.hStdError = nul_out;
+      startup.hStdOutput = log_out;
+      startup.hStdError = log_out;
     }
 
     PROCESS_INFORMATION info{};
@@ -296,8 +305,8 @@ VoiceSidecar::ensure_running(const VoiceSidecarOptions& opts, const core::Cancel
     if (nul_in != INVALID_HANDLE_VALUE) {
       CloseHandle(nul_in);
     }
-    if (nul_out != INVALID_HANDLE_VALUE) {
-      CloseHandle(nul_out);
+    if (log_out != INVALID_HANDLE_VALUE) {
+      CloseHandle(log_out);
     }
 
     if (!created) {
@@ -382,4 +391,4 @@ VoiceSidecar::ensure_running(const VoiceSidecarOptions& opts, const core::Cancel
   }
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

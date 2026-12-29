@@ -11,7 +11,7 @@
 #include <mutex>
 #include <winhttp.h>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 namespace {
 
 struct HandleGuard {
@@ -138,7 +138,7 @@ WinHttpClient::WinHttpClient() : impl_(std::make_unique<Impl>()) {}
 WinHttpClient::~WinHttpClient() = default;
 
 bool WinHttpClient::verify_session_available() {
-  HandleGuard session(WinHttpOpen(L"TempLLM/" SNIPPET_VERSION_STR, WINHTTP_ACCESS_TYPE_NO_PROXY,
+  HandleGuard session(WinHttpOpen(L"TempLLM/" TEMPLLM_VERSION_STR, WINHTTP_ACCESS_TYPE_NO_PROXY,
                                   WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
   return session.handle != nullptr;
 }
@@ -363,4 +363,4 @@ WinHttpClient::resolve_host_ips(const std::string& host, std::uint16_t port) {
   return core::Result<std::vector<std::string>, core::HttpError>::ok(std::move(ips));
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

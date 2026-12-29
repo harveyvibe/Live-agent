@@ -6,7 +6,7 @@
 #include <fstream>
 #include <sstream>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 SettingsStore::SettingsStore(std::filesystem::path file_path, core::AppConfig config)
     : file_path_(std::move(file_path)), mutex_(std::make_unique<std::mutex>()),
@@ -17,15 +17,7 @@ SettingsStore::SettingsStore(std::filesystem::path file_path)
 
 core::Result<SettingsStore> SettingsStore::load_default() {
   const auto dir = app_config_dir();
-  const auto path = dir / L"settings.json";
-  // Carry settings over from the app's previous name.
-  const auto legacy = dir.parent_path() / L"com.snippet.app" / L"settings.json";
-  std::error_code ec;
-  if (!std::filesystem::exists(path, ec) && std::filesystem::exists(legacy, ec)) {
-    std::filesystem::create_directories(dir, ec);
-    std::filesystem::copy_file(legacy, path, ec);
-  }
-  return load_from(path);
+  return load_from(dir / L"settings.json");
 }
 
 core::Result<SettingsStore> SettingsStore::load_from(std::filesystem::path file_path) {
@@ -123,4 +115,4 @@ core::Result<core::SettingsSnapshot> SettingsStore::update(const core::AppConfig
   return snapshot();
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

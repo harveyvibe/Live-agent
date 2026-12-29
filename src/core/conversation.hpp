@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace snippet::core {
+namespace templlm::core {
 
 inline constexpr std::size_t kMaxConversationContextBytes = 24000;
 inline constexpr std::size_t kMaxConversationTurns = 24;
@@ -76,4 +76,4 @@ private:
 void to_json(nlohmann::json& j, const Source& s);
 void from_json(const nlohmann::json& j, Source& s);
 
-} // namespace snippet::core
+} // namespace templlm::core

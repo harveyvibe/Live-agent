@@ -6,7 +6,7 @@
 #include <fstream>
 #include <sstream>
 
-namespace snippet::core::skills {
+namespace templlm::core::skills {
 namespace {
 
 std::string strip_yaml_quotes(std::string_view raw) {
@@ -165,4 +165,4 @@ Result<std::string> read_skill_content(const std::filesystem::path& skills_root,
   return Result<std::string>::ok(content);
 }
 
-} // namespace snippet::core::skills
+} // namespace templlm::core::skills

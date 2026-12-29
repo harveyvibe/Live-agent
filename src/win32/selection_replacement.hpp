@@ -9,7 +9,7 @@
 #include <string>
 #include <string_view>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 // Pure validation helpers exposed for unit testing.
 [[nodiscard]] core::Result<void> validate_replacement_text(std::string_view utf8);
@@ -25,4 +25,4 @@ void clear_replacement_target();
 // Consumes token id, re-verifies source window/control/text/editability, and inserts replacement.
 [[nodiscard]] core::Result<void> replace_selection(std::uint64_t id, std::string_view utf8_text);
 
-} // namespace snippet::win32
+} // namespace templlm::win32

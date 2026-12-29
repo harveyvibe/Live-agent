@@ -4,7 +4,7 @@
 
 #include <cctype>
 
-namespace snippet::core {
+namespace templlm::core {
 namespace {
 
 Result<std::string> normalize_hex_color(std::string_view raw) {
@@ -274,4 +274,4 @@ void from_json(const nlohmann::json& j, Appearance& a) {
   }
 }
 
-} // namespace snippet::core
+} // namespace templlm::core

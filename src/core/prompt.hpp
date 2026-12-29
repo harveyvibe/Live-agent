@@ -10,7 +10,7 @@
 #include <variant>
 #include <vector>
 
-namespace snippet::core {
+namespace templlm::core {
 
 enum class QuickAction { Explain, Summarize, Refine };
 
@@ -90,4 +90,4 @@ build_voice_prompt(std::string_view user_text, std::string_view custom_system_pr
 void to_json(nlohmann::json& j, const ChatMessage& m);
 void from_json(const nlohmann::json& j, ChatMessage& m);
 
-} // namespace snippet::core
+} // namespace templlm::core

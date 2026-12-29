@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 // Holds back the audio of a reply that was started before the user had clearly finished speaking.
 class PlaybackGate {
@@ -36,6 +36,8 @@ struct VoiceTurnOptions {
   std::optional<std::string> api_key;
   // Speak the first clause without waiting for the end of the first sentence.
   bool eager_first_clause = false;
+  // Runs alongside transcription, to wake an idle GPU before the reply is requested.
+  std::function<void(const core::CancellationToken&)> warm_up;
   // Turns the transcript into the full message list; nullopt skips the turn.
   std::function<std::optional<std::vector<core::ChatMessage>>(const std::string&)> build_messages;
   std::function<core::Result<core::ChatMessage, core::ProviderError>(
@@ -44,12 +46,16 @@ struct VoiceTurnOptions {
       chat;
   std::function<void(const std::vector<std::uint8_t>&, const core::CancellationToken&)> play;
   std::function<void(VoiceTurnStage)> on_stage;
+  // Tries to bring a failed local speech server back. Called at most once per turn; true retries
+  // the sentence that failed.
+  std::function<bool(const core::CancellationToken&)> recover_speech;
 };
 
 struct VoiceTurnResult {
   std::string user_text; // empty when nothing intelligible was said
   std::string reply;
-  std::string error;
+  std::string error; // a speech failure is reported only when nothing at all could be played
+  bool played_audio = false;
 };
 
 // Runs one turn: speech-to-text, streamed reply, and sentence-by-sentence speech. Synthesis and
@@ -59,4 +65,4 @@ struct VoiceTurnResult {
                                              std::uint32_t sample_rate, PlaybackGate& gate,
                                              const core::CancellationToken& cancel);
 
-} // namespace snippet::win32
+} // namespace templlm::win32

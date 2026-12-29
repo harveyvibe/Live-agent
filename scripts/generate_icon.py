@@ -1,7 +1,7 @@
-"""Generate a multi-size Windows .ico (PNG-in-ICO) for Snippet with zero external deps.
+"""Generate a multi-size Windows .ico (PNG-in-ICO) for TempLLM with zero external deps.
 
-Creates src/resources/snippet.ico containing 16x16, 32x32, 48x48, and 256x256
-RGBA icons: a rounded #8b5cf6 purple badge with a crisp white 'S' glyph.
+Creates src/resources/templlm.ico containing 16x16, 32x32, 48x48, and 256x256
+RGBA icons: a rounded #8b5cf6 purple badge with a crisp white 'T' glyph.
 """
 
 from __future__ import annotations
@@ -46,27 +46,11 @@ def dist_to_segment(px: float, py: float, ax: float, ay: float, bx: float, by: f
     return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
 
 
-def s_glyph_sdf(nx: float, ny: float) -> float:
-    """Signed distance to a stylized bold 'S' in normalized [-1, 1] coordinates."""
-    points = [
-        (0.32, -0.34),
-        (0.18, -0.46),
-        (-0.08, -0.48),
-        (-0.28, -0.36),
-        (-0.30, -0.16),
-        (-0.14, -0.04),
-        (0.14, 0.04),
-        (0.30, 0.16),
-        (0.28, 0.36),
-        (0.08, 0.48),
-        (-0.18, 0.46),
-        (-0.32, 0.34),
-    ]
-    d = min(
-        dist_to_segment(nx, ny, points[i][0], points[i][1], points[i + 1][0], points[i + 1][1])
-        for i in range(len(points) - 1)
-    )
-    return d - 0.135
+def t_glyph_sdf(nx: float, ny: float) -> float:
+    """Signed distance to a stylized bold 'T' in normalized [-1, 1] coordinates."""
+    top_bar = dist_to_segment(nx, ny, -0.38, -0.38, 0.38, -0.38)
+    stem = dist_to_segment(nx, ny, 0.0, -0.38, 0.0, 0.44)
+    return min(top_bar, stem) - 0.135
 
 
 def clamp01(value: float) -> float:
@@ -95,7 +79,7 @@ def render_icon(size: int) -> bytes:
             g = g + (255.0 - g) * highlight
             b = b + (255.0 - b) * highlight
 
-            fg_dist = s_glyph_sdf(nx, ny)
+            fg_dist = t_glyph_sdf(nx, ny)
             fg_alpha = clamp01(0.5 - fg_dist / (aa * 1.2))
 
             r = r * (1.0 - fg_alpha) + 255.0 * fg_alpha
@@ -131,6 +115,6 @@ def write_ico(output_path: pathlib.Path, sizes: list[int]) -> None:
 
 if __name__ == "__main__":
     root = pathlib.Path(__file__).resolve().parent.parent
-    out = root / "src" / "resources" / "snippet.ico"
+    out = root / "src" / "resources" / "templlm.ico"
     write_ico(out, [16, 32, 48, 256])
     print(f"Generated {out} ({out.stat().st_size} bytes)")

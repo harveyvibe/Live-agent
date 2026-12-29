@@ -6,8 +6,10 @@
 #include <memory>
 #include <thread>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 namespace {
+
+constexpr std::size_t kWavHeaderBytes = 44; // a clip this short holds no samples
 
 template <typename T> class BoundedQueue {
 public:
@@ -83,9 +85,14 @@ VoiceTurnResult run_voice_turn(const VoiceTurnOptions& options,
   };
 
   stage(VoiceTurnStage::Transcribing);
+  std::thread warm_up;
+  if (options.warm_up)
+    warm_up = std::thread([&] { options.warm_up(cancel); });
   WinHttpClient http;
   const auto wav = core::voice::encode_wav_pcm16(samples, sample_rate, 1);
   auto heard = core::voice::transcribe_audio(http, options.voice, wav, options.api_key, cancel);
+  if (warm_up.joinable())
+    warm_up.join();
   if (cancel.is_cancelled())
     return result;
   if (!heard) {
@@ -110,15 +117,22 @@ VoiceTurnResult run_voice_turn(const VoiceTurnOptions& options,
   std::thread synthesis([&] {
     WinHttpClient tts_http;
     std::string sentence;
+    bool may_recover = static_cast<bool>(options.recover_speech);
     while (!cancel.is_cancelled() && sentences->pop(sentence)) {
       auto spoken = core::voice::synthesize_speech(tts_http, options.voice, sentence,
                                                    options.api_key, cancel);
+      if (!spoken && may_recover && !cancel.is_cancelled()) {
+        may_recover = false;
+        if (options.recover_speech(cancel))
+          spoken = core::voice::synthesize_speech(tts_http, options.voice, sentence,
+                                                  options.api_key, cancel);
+      }
       if (cancel.is_cancelled())
         break;
       if (!spoken) {
         if (speech_error.empty())
           speech_error = spoken.error();
-      } else if (!spoken.value().empty()) {
+      } else if (spoken.value().size() > kWavHeaderBytes) {
         audio->push(std::move(spoken.value()));
       }
     }
@@ -130,6 +144,7 @@ VoiceTurnResult run_voice_turn(const VoiceTurnOptions& options,
       if (!gate.wait(cancel))
         break;
       stage(VoiceTurnStage::Speaking);
+      result.played_audio = true; // read after this thread is joined
       options.play(clip, cancel);
     }
   });
@@ -155,11 +170,11 @@ VoiceTurnResult run_voice_turn(const VoiceTurnOptions& options,
 
   if (!reply)
     result.error = reply.error().user_message();
-  else
+  else if (!result.played_audio)
     result.error = speech_error;
   if (reply)
     result.reply = std::move(reply.value().content);
   return result;
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

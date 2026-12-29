@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-namespace snippet::core::acp {
+namespace templlm::core::acp {
 namespace {
 
 std::string string_at(const nlohmann::json& j, const char* key) {
@@ -225,4 +225,4 @@ std::string refusal_line(const Message& request) {
   return dump_line(reply);
 }
 
-} // namespace snippet::core::acp
+} // namespace templlm::core::acp

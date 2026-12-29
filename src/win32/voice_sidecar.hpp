@@ -14,7 +14,7 @@
 #include <string>
 #include <string_view>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 struct VoiceSidecarOptions {
   std::string base_url = "http://127.0.0.1:8765/v1";
@@ -50,4 +50,4 @@ private:
   HANDLE job_ = nullptr;
 };
 
-} // namespace snippet::win32
+} // namespace templlm::win32

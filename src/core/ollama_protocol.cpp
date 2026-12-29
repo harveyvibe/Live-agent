@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <sstream>
 
-namespace snippet::core::ollama {
+namespace templlm::core::ollama {
 namespace {
 
 bool is_empty_fence_line(std::string_view line) {
@@ -117,6 +117,8 @@ nlohmann::json build_chat_request(const GenerationRequest& request,
   };
   if (request.max_output_tokens)
     body["options"]["num_predict"] = request.max_output_tokens;
+  if (request.all_layers_on_gpu)
+    body["options"]["num_gpu"] = 99; // more than any model has
   if (!request.keep_alive.empty())
     body["keep_alive"] = request.keep_alive;
   if (!tools.empty()) {
@@ -364,4 +366,4 @@ ProviderError map_http_status_error(int status_code, std::string_view body) {
                                        std::to_string(status_code) + ").");
 }
 
-} // namespace snippet::core::ollama
+} // namespace templlm::core::ollama

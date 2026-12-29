@@ -10,15 +10,15 @@
 
 #include <memory>
 
-namespace snippet::ui {
+namespace templlm::ui {
 
-class SnippetApp {
+class TempLlmApp {
 public:
-  SnippetApp();
-  ~SnippetApp();
+  TempLlmApp();
+  ~TempLlmApp();
 
-  SnippetApp(const SnippetApp&) = delete;
-  SnippetApp& operator=(const SnippetApp&) = delete;
+  TempLlmApp(const TempLlmApp&) = delete;
+  TempLlmApp& operator=(const TempLlmApp&) = delete;
 
   int run(HINSTANCE instance, bool start_hidden = false);
 
@@ -49,4 +49,4 @@ private:
   core::SettingsSnapshot settings_;
 };
 
-} // namespace snippet::ui
+} // namespace templlm::ui

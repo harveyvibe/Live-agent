@@ -14,7 +14,7 @@
 #include <cstring>
 #include <mutex>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 namespace {
 
 std::mutex g_gdi_mutex;
@@ -343,4 +343,4 @@ core::Result<CapturedImage> crop_region(const MonitorSnapshot& snapshot,
   return finalize_captured_image(cropped);
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <string>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 // Scales captures within the OCR engine limit (up to 1.5x) and pads tiny strips (<80px)
 // with the top-left edge pixel color for reliable recognition.
@@ -21,4 +21,4 @@ namespace snippet::win32 {
 [[nodiscard]] core::Result<std::string, core::ProviderError>
 recognize_windows_ocr(const BgraImage& image, const core::CancellationToken& cancellation);
 
-} // namespace snippet::win32
+} // namespace templlm::win32

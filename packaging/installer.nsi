@@ -4,7 +4,7 @@
 !include "FileFunc.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.7.0"
+  !define APP_VERSION "0.11.0"
 !endif
 
 !ifndef EXE_PATH
@@ -17,7 +17,7 @@
 
 !define APP_NAME "TempLLM"
 !define APP_PUBLISHER "TempLLM C++ Contributors"
-!define APP_URL "https://github.com/zavayu/snippet"
+!define APP_URL "https://github.com/harveyvibe/tmp-LLM"
 !define APP_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\TempLLM"
 !define APP_RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
 
@@ -39,8 +39,8 @@ VIAddVersionKey "FileVersion" "${APP_VERSION}"
 VIAddVersionKey "ProductVersion" "${APP_VERSION}"
 VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 ${APP_PUBLISHER}"
 
-!define MUI_ICON "${__FILEDIR__}\..\src\resources\snippet.ico"
-!define MUI_UNICON "${__FILEDIR__}\..\src\resources\snippet.ico"
+!define MUI_ICON "${__FILEDIR__}\..\src\resources\templlm.ico"
+!define MUI_UNICON "${__FILEDIR__}\..\src\resources\templlm.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\TempLLM.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch ${APP_NAME}"
@@ -58,11 +58,6 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 ${APP_PUBLISHER}"
 !insertmacro MUI_LANGUAGE "English"
 
 Section "${APP_NAME} (required)" SecMain
-  ; Move a sign-in entry left by the app's previous name.
-  ReadRegStr $0 HKCU "${APP_RUN_KEY}" "Snippet"
-  StrCmp $0 "" +3
-    DeleteRegValue HKCU "${APP_RUN_KEY}" "Snippet"
-    WriteRegStr HKCU "${APP_RUN_KEY}" "${APP_NAME}" '"$INSTDIR\TempLLM.exe"'
   SectionIn RO
   SetShellVarContext current
   SetOutPath "$INSTDIR"
@@ -100,7 +95,7 @@ Section /o "Desktop shortcut" SecDesktop
 SectionEnd
 
 Section /o "Launch TempLLM at sign-in" SecAutostart
-  WriteRegStr HKCU "${APP_RUN_KEY}" "${APP_NAME}" '"$INSTDIR\TempLLM.exe"'
+  WriteRegStr HKCU "${APP_RUN_KEY}" "${APP_NAME}" '"$INSTDIR\TempLLM.exe" --background'
 SectionEnd
 
 LangString DESC_SecMain ${LANG_ENGLISH} "Install TempLLM executable, documentation, Start Menu shortcuts, and uninstaller."

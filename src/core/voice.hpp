@@ -11,7 +11,7 @@
 #include <string_view>
 #include <vector>
 
-namespace snippet::core {
+namespace templlm::core {
 
 inline constexpr std::string_view kDefaultVoiceBaseUrl = "http://127.0.0.1:8765/v1";
 inline constexpr std::string_view kDefaultSttModel = "small";
@@ -121,4 +121,4 @@ synthesize_speech(HttpClient& http, const VoiceConfig& config, std::string_view 
 
 } // namespace voice
 
-} // namespace snippet::core
+} // namespace templlm::core

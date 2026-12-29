@@ -14,13 +14,13 @@
 #include <string>
 #include <string_view>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 // Strict UTF-8 <-> UTF-16 conversion using Win32 MultiByteToWideChar / WideCharToMultiByte.
 [[nodiscard]] std::wstring utf8_to_wide(std::string_view utf8);
 [[nodiscard]] std::string wide_to_utf8(std::wstring_view wide);
 
-// Returns %APPDATA%\com.snippet.app (creates parent directory on save, not on query).
+// Returns %APPDATA%\com.templlm.app (creates parent directory on save, not on query).
 [[nodiscard]] std::filesystem::path app_config_dir();
 
 // Returns full path to the running executable.
@@ -40,4 +40,4 @@ namespace snippet::win32 {
 // Checks if any modifier key is currently held down.
 [[nodiscard]] bool is_key_down(int vk);
 
-} // namespace snippet::win32
+} // namespace templlm::win32

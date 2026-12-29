@@ -7,7 +7,7 @@
 #include <optional>
 #include <string>
 
-namespace snippet::core {
+namespace templlm::core {
 
 enum class ColorMode { System, Light, Dark };
 enum class MotionPreference { System, On, Off };
@@ -47,4 +47,4 @@ struct Appearance {
 void to_json(nlohmann::json& j, const Appearance& a);
 void from_json(const nlohmann::json& j, Appearance& a);
 
-} // namespace snippet::core
+} // namespace templlm::core

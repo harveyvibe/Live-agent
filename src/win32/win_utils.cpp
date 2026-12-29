@@ -7,7 +7,7 @@
 #include <shlobj.h>
 #include <vector>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 std::wstring utf8_to_wide(std::string_view utf8) {
   if (utf8.empty())
@@ -161,4 +161,4 @@ bool is_key_down(int vk) {
   return (GetAsyncKeyState(vk) & 0x8000) != 0;
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

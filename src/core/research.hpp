@@ -13,7 +13,7 @@
 #include <string_view>
 #include <vector>
 
-namespace snippet::core::research {
+namespace templlm::core::research {
 
 inline constexpr std::string_view kFreeEndpoint = "https://api.you.com/mcp?profile=free";
 inline constexpr std::string_view kSearchEndpoint = "https://ydc-index.io/v1/search";
@@ -40,4 +40,4 @@ search(HttpClient& http, const std::string& query, const std::optional<std::stri
        std::string_view free_endpoint = kFreeEndpoint,
        std::string_view search_endpoint = kSearchEndpoint);
 
-} // namespace snippet::core::research
+} // namespace templlm::core::research
