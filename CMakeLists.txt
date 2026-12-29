@@ -117,6 +117,7 @@ if(TEMPLLM_BUILD_APP)
     src/win32/voice_turn.cpp
     src/win32/screen_share.cpp
     src/win32/pointer_target.cpp
+    src/win32/screen_text.cpp
   )
   target_link_libraries(templlm_win32
     PUBLIC

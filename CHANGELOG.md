@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.12.3
+
+- Fixed voice answers about the shared screen that were made up. The live model shrinks a screenshot until its text is illegible, so it guessed. It now gets the text of the window under the mouse pointer (or the topmost window): exact text from the window itself, in any language, or Windows OCR when the window does not offer it.
+- Answers about the screen start much sooner: reading a picture took the live model about 20 seconds on a 4 GB GPU, reading the text about 1 second. It still gets the picture when you ask about an image, or when the window has little text.
+- The live model leaves GPU memory 5 minutes after the last use instead of 30.
+
 ## v0.12.2
 
 - Fixed voice chat hearing nothing after the microphone was muted and unmuted. The Windows audio engine could keep handing silence to every app although the microphone worked. The app now notices this while you speak and restarts the stream by itself.

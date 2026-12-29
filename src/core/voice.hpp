@@ -99,6 +99,13 @@ struct TtsTarget {
 // model talks about the pointer whenever it is mentioned, so it must not be in every turn.
 [[nodiscard]] bool may_refer_to_screen(std::string_view transcript);
 
+// Whether a question is about how something looks, which text alone cannot answer.
+[[nodiscard]] bool asks_about_picture(std::string_view transcript);
+
+// Introduces the text of the shared window to the model; goes before the question. Long text loses
+// its middle: titles are at the top, and the newest chat messages at the bottom.
+[[nodiscard]] std::string screen_note(std::string_view window, std::string_view text);
+
 // Appends what a small model needs to answer one spoken turn: the language to reply in, and the
 // text and window title under the mouse pointer (both empty when the screen is not shared).
 [[nodiscard]] std::string with_turn_context(std::string_view transcript, SpeechLanguage language,

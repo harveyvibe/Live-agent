@@ -418,6 +418,22 @@ TtsTarget resolve_tts_target(const VoiceConfig& config, std::string_view sentenc
   }
 }
 
+namespace {
+
+std::vector<std::string> lower_words(std::string_view text) {
+  std::vector<std::string> words(1);
+  for (const char c : utf8::to_ascii_lower(text)) {
+    const auto byte = static_cast<unsigned char>(c);
+    if (byte >= 0x80 || std::isalnum(byte))
+      words.back().push_back(c);
+    else if (!words.back().empty())
+      words.emplace_back();
+  }
+  return words;
+}
+
+} // namespace
+
 bool may_refer_to_screen(std::string_view transcript) {
   static constexpr std::string_view kWords[] = {
       "này",    "nầy",    "đây",    "kia",    "đó",     "đấy",   "ấy",       "nó",
@@ -426,19 +442,46 @@ bool may_refer_to_screen(std::string_view transcript) {
       "lỗi",    "file",   "folder", "this",   "that",   "these", "those",    "here",
       "there",  "it",     "mouse",  "cursor", "screen", "line",  "button",   "icon",
       "delete", "remove", "open",   "click",  "read",   "error", "pointing", "window"};
-  std::string word;
-  const std::string text = utf8::to_ascii_lower(transcript) + " ";
-  for (const char c : text) {
-    const auto byte = static_cast<unsigned char>(c);
-    if (byte >= 0x80 || std::isalnum(byte)) {
-      word.push_back(c);
-      continue;
-    }
-    if (std::find(std::begin(kWords), std::end(kWords), word) != std::end(kWords))
+  const auto words = lower_words(transcript);
+  return std::any_of(words.begin(), words.end(), [](const std::string& word) {
+    return std::find(std::begin(kWords), std::end(kWords), word) != std::end(kWords);
+  });
+}
+
+bool asks_about_picture(std::string_view transcript) {
+  static constexpr std::string_view kWords[] = {"ảnh",   "màu",   "tranh",  "image", "picture",
+                                                "photo", "color", "colour", "chart", "biểu"};
+  const auto words = lower_words(transcript);
+  for (std::size_t i = 0; i < words.size(); ++i) {
+    if (std::find(std::begin(kWords), std::end(kWords), words[i]) != std::end(kWords))
       return true;
-    word.clear();
+    if (words[i] == "hình" && (i == 0 || words[i - 1] != "màn")) // "màn hình" is the screen
+      return true;
   }
   return false;
+}
+
+std::string screen_note(std::string_view window, std::string_view text) {
+  constexpr std::size_t kMaxHead = 1000;
+  constexpr std::size_t kMaxTail = 3000;
+  std::string shown(utf8::trim_ascii(text));
+  if (shown.empty())
+    return {};
+  if (shown.size() > kMaxHead + kMaxTail) {
+    std::size_t tail = shown.find('\n', shown.size() - kMaxTail);
+    if (tail == std::string::npos) {
+      tail = shown.size() - kMaxTail;
+      while (tail < shown.size() && (static_cast<unsigned char>(shown[tail]) & 0xc0) == 0x80)
+        ++tail; // not in the middle of a character
+      shown = utf8::bounded(shown, kMaxHead) + "\n...\n" + shown.substr(tail);
+    } else {
+      shown = utf8::bounded(shown, kMaxHead) + "\n..." + shown.substr(tail);
+    }
+  }
+  std::string out = "[You can see the user's screen";
+  if (!window.empty())
+    out += ", showing the window \"" + utf8::bounded(window, 120) + "\"";
+  return out + ". Its text, to use only if the question is about it:\n" + shown + "\n]\n\n";
 }
 
 std::string with_turn_context(std::string_view transcript, SpeechLanguage language,

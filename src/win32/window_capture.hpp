@@ -22,6 +22,9 @@ struct WindowChoice {
 // Enumerates titled top-level application windows, excluding TempLLM itself and cloaked windows.
 [[nodiscard]] std::vector<WindowChoice> list_context_windows();
 
+// The window's own pixels at full size, also where other windows cover it.
+[[nodiscard]] core::Result<BgraImage> capture_window_pixels(HWND hwnd);
+
 // Captures one snapshot of the chosen window (rechecking HWND and PID).
 // Minimized windows briefly restore without activation and return to minimized via an RAII guard.
 [[nodiscard]] core::Result<CapturedImage> capture_context_window(HWND hwnd, DWORD expected_pid);
