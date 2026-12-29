@@ -374,6 +374,77 @@ class TestEngineManagerBehavior(unittest.TestCase):
         self.assertEqual(captured["steps"], server.DEFAULT_VIENEU_NANO_STEPS)
         self.assertEqual(captured["onnx_dir"], "C:/cached/nano")
 
+    def test_whisper_constrains_chinese_misdetection_to_vietnamese(self) -> None:
+        seen_languages: list[object] = []
+
+        class FakeWhisper:
+            def detect_language(self, audio, vad_filter=False):
+                return ("zh", 0.52, [("zh", 0.52), ("vi", 0.38), ("en", 0.04)])
+
+            def transcribe(self, audio, **kwargs):
+                seen_languages.append(kwargs.get("language"))
+                return (
+                    [
+                        mock.Mock(text="hư cấu", no_speech_prob=0.85, avg_logprob=-1.5),
+                        mock.Mock(text="Xin chào bạn", no_speech_prob=0.1, avg_logprob=-0.2),
+                    ],
+                    None,
+                )
+
+        manager = server.VoiceEngineManager(models_dir=VOICE_DIR / "models")
+        manager._whisper_models["small"] = FakeWhisper()
+        wav = server.encode_pcm16_wav([0.1] * 1600, 16000)
+
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("TEMPLLM_WHISPER_ALLOWED_LANGUAGES", None)
+            result = manager.transcribe_audio(wav, model="small", language=None)
+
+        self.assertEqual(seen_languages, ["vi"])
+        self.assertEqual(result, "Xin chào bạn")
+
+    def test_kokoro_unpronounceable_chunk_returns_empty_wav_and_serializes_calls(self) -> None:
+        active = 0
+        max_concurrent = 0
+        probe_lock = threading.Lock()
+
+        class FakeKokoro:
+            def create(self, text: str, voice: str = "af_heart", speed: float = 1.0, lang: str = "en-us"):
+                nonlocal active, max_concurrent
+                with probe_lock:
+                    active += 1
+                    max_concurrent = max(max_concurrent, active)
+                try:
+                    time.sleep(0.02)
+                    if text in ("-", "。"):
+                        raise ValueError(f"Nothing to synthesize, {text!r} produced no phonemes")
+                    return ([0.1, -0.1], 24000)
+                finally:
+                    with probe_lock:
+                        active -= 1
+
+        manager = server.VoiceEngineManager(models_dir=VOICE_DIR / "models")
+        manager._kokoro_engine = FakeKokoro()
+
+        silent_dash = manager.synthesize_kokoro("-", voice="af_heart")
+        self.assertTrue(silent_dash.startswith(b"RIFF"))
+        self.assertEqual(len(silent_dash), 44)
+
+        silent_cjk_dot = manager.synthesize_kokoro("。", voice="af_heart")
+        self.assertEqual(len(silent_cjk_dot), 44)
+
+        results: list[bytes] = []
+        threads = [
+            threading.Thread(target=lambda: results.append(manager.synthesize_kokoro("Hello")))
+            for _ in range(4)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        self.assertEqual(len(results), 4)
+        self.assertEqual(max_concurrent, 1)
+
 
 @unittest.skipUnless(server._FASTAPI_AVAILABLE, "requires the sidecar environment")
 class TestVoiceHTTP(unittest.IsolatedAsyncioTestCase):

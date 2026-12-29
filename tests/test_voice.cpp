@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-using namespace snippet::core;
+using namespace templlm::core;
 
 namespace {
 
@@ -128,6 +128,12 @@ TEST_CASE("sanitize_for_speech strips markdown, code fences, links, and LaTeX") 
   CHECK(clean.find('$') == std::string::npos);
   CHECK(clean.find("Chào bạn") != std::string::npos);
   CHECK(clean.find("tài liệu") != std::string::npos);
+
+  // Punctuation/symbol-only fragments must sanitize to empty so TTS is not invoked on them.
+  CHECK(voice::sanitize_for_speech("---").empty());
+  CHECK(voice::sanitize_for_speech("...").empty());
+  CHECK(voice::sanitize_for_speech("。").empty());
+  CHECK(voice::sanitize_for_speech("! ? -").empty());
 }
 
 TEST_CASE("SentenceChunker streams natural sentences without splitting decimals or abbreviations") {
