@@ -2,9 +2,10 @@
 
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
+!include "LogicLib.nsh"
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.11.0"
+  !define APP_VERSION "0.11.1"
 !endif
 
 !ifndef EXE_PATH
@@ -67,6 +68,15 @@ Section "${APP_NAME} (required)" SecMain
   File "${__FILEDIR__}\..\LICENSE"
   File "${__FILEDIR__}\..\CHANGELOG.md"
 
+  ; Voice chat. setup-voice.ps1 creates the Python environment and downloads the models.
+  SetOutPath "$INSTDIR\voice"
+  File /x "test_*.py" "${__FILEDIR__}\..\voice\*.py"
+  File "${__FILEDIR__}\..\voice\requirements.txt"
+  File "${__FILEDIR__}\..\voice\README.md"
+  SetOutPath "$INSTDIR\scripts"
+  File "${__FILEDIR__}\..\scripts\setup-voice.ps1"
+  SetOutPath "$INSTDIR"
+
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\TempLLM"
@@ -116,6 +126,13 @@ Section "Uninstall"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\CHANGELOG.md"
   Delete "$INSTDIR\Uninstall.exe"
+  Delete "$INSTDIR\scripts\setup-voice.ps1"
+  RMDir "$INSTDIR\scripts"
+  ; Developers may link this folder to a checkout, whose files must survive.
+  ${GetFileAttributes} "$INSTDIR\voice" "REPARSE_POINT" $0
+  ${If} $0 != 1
+    RMDir /r "$INSTDIR\voice"
+  ${EndIf}
   RMDir "$INSTDIR"
 
   Delete "$SMPROGRAMS\TempLLM\TempLLM.lnk"

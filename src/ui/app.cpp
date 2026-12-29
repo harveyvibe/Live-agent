@@ -294,6 +294,7 @@ int TempLlmApp::run(HINSTANCE instance, bool start_hidden) {
   cbs.on_capture_screen = [this]() { capture_screen_flow(); };
   cbs.on_capture_region = [this]() { capture_region_flow(); };
   cbs.on_attach_window = [this]() { attach_window_flow(); };
+  cbs.on_open_settings = [this]() { open_settings(); };
 
   popup_ = std::make_unique<PopupWindow>(*store_, std::move(cbs));
   if (!popup_->create(app_icon_)) {

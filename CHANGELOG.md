@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.11.1
+
+- Fixed voice chat in the portable ZIP and the installer: neither included the voice server, so it could not start. Both now ship `voice/` and `scripts/setup-voice.ps1`; run that script once to install the speech engines.
+- Added a Settings button to the popup header, also on `Ctrl+,`.
+
 ## v0.11.0
 
 - Voice chat has a live mode, on by default (Settings > Voice): speech recognition, the model (`gemma4:e2b-it-qat` through Ollama) and the voice all run on this computer. It starts answering during a short pause, stays silent until the pause is clearly the end of the turn, and drops the answer if you keep talking. If the live model is not installed, the configured backend answers instead. Live mode recognizes Vietnamese only.
