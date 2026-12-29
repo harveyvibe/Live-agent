@@ -222,6 +222,31 @@ std::vector<InlineSpan> parse_inline(std::string_view line, const std::vector<So
       }
     }
 
+    // Image destinations can contain nested parentheses or a path enclosed in angle brackets.
+    if (line.substr(i).starts_with("![")) {
+      const auto label_end = line.find("](", i + 2);
+      if (label_end != line.npos) {
+        const auto start = label_end + 2;
+        std::size_t end = start;
+        int depth = 1;
+        for (; end < line.size(); ++end) {
+          if (line[end] == '(')
+            ++depth;
+          if (line[end] == ')' && --depth == 0)
+            break;
+        }
+        if (end < line.size()) {
+          auto url = utf8::trim_ascii(line.substr(start, end - start));
+          if (url.size() >= 2 && url.front() == '<' && url.back() == '>')
+            url = url.substr(1, url.size() - 2);
+          flush_plain();
+          spans.push_back({InlineStyle::Image, std::string(line.substr(i + 2, label_end - i - 2)),
+                           std::string(url)});
+          i = end + 1;
+          continue;
+        }
+      }
+    }
     // Link [text](url) or citation [1].
     if (line[i] == '[') {
       const std::size_t close_br = line.find(']', i + 1);
@@ -267,6 +292,79 @@ std::vector<InlineSpan> parse_inline(std::string_view line, const std::vector<So
 
   flush_plain();
   return spans;
+}
+
+std::vector<std::string> table_cells(std::string_view line) {
+  line = utf8::trim_ascii(line);
+  std::vector<std::string> cells;
+  if (line.empty())
+    return cells;
+  if (line.front() == '|')
+    line.remove_prefix(1);
+  std::string cell;
+  for (std::size_t i = 0; i < line.size(); ++i) {
+    if (line[i] == '\\' && i + 1 < line.size() && line[i + 1] == '|') {
+      cell += '|';
+      ++i;
+    } else if (line[i] == '|') {
+      cells.emplace_back(utf8::trim_ascii(cell));
+      cell.clear();
+    } else {
+      cell += line[i];
+    }
+  }
+  if (!cell.empty())
+    cells.emplace_back(utf8::trim_ascii(cell));
+  return cells;
+}
+
+bool read_table(std::string_view header, std::string_view rest, const std::vector<Source>& sources,
+                MarkdownBlock& block, std::size_t& consumed) {
+  auto next_line = [&]() {
+    const auto end = rest.find('\n');
+    const auto line = rest.substr(0, end);
+    rest.remove_prefix(end == rest.npos ? rest.size() : end + 1);
+    return line;
+  };
+  const auto initial = rest.size();
+  const auto divider = next_line();
+  if (divider.find('|') == divider.npos || divider.find('-') == divider.npos)
+    return false;
+  const auto labels = table_cells(header);
+  const auto markers = table_cells(divider);
+  if (labels.empty() || labels.size() != markers.size())
+    return false;
+  for (std::string_view marker : markers) {
+    const bool left = marker.starts_with(':');
+    const bool right = marker.ends_with(':');
+    if (left)
+      marker.remove_prefix(1);
+    if (right && !marker.empty())
+      marker.remove_suffix(1);
+    if (marker.empty() || marker.find_first_not_of('-') != marker.npos)
+      return false;
+    block.alignment.push_back(!right ? TableAlign::Left
+                              : left ? TableAlign::Center
+                                     : TableAlign::Right);
+  }
+  block.kind = BlockKind::Table;
+  auto add_row = [&](const std::vector<std::string>& cells) {
+    auto& row = block.rows.emplace_back();
+    for (const auto& cell : cells) {
+      if (row.size() == labels.size())
+        break;
+      row.push_back(parse_inline(cell, sources));
+    }
+    consumed = initial - rest.size();
+  };
+  add_row(labels);
+  while (!rest.empty()) {
+    const auto line = next_line();
+    if (line.find('|') == line.npos || utf8::trim_ascii(line).starts_with("```"))
+      break;
+    add_row(table_cells(line));
+  }
+  return true;
 }
 
 } // namespace
@@ -368,6 +466,16 @@ MarkdownDocument parse_markdown(std::string_view input, const std::vector<Source
         math_buf = std::string(utf8::trim_ascii(trimmed.substr(2)));
       }
     } else if (!trimmed.empty()) {
+      if (nl != normalized.npos && trimmed.find('|') != trimmed.npos) {
+        MarkdownBlock table;
+        std::size_t consumed = 0;
+        if (read_table(trimmed, std::string_view(normalized).substr(nl + 1), sources, table,
+                       consumed)) {
+          doc.blocks.push_back(std::move(table));
+          pos = nl + 1 + consumed;
+          continue;
+        }
+      }
       // Heading (#..######).
       std::size_t hashes = 0;
       while (hashes < trimmed.size() && trimmed[hashes] == '#' && hashes < 6) {

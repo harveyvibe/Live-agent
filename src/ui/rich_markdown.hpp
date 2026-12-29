@@ -3,6 +3,7 @@
 #include "core/conversation.hpp"
 #include "core/latex.hpp"
 #include "core/markdown.hpp"
+#include "ui/reply_images.hpp"
 #include "ui/theme.hpp"
 
 #include "win32/screen_capture.hpp"
@@ -34,7 +35,7 @@ public:
   void apply_theme(const ResolvedTheme& theme);
   void set_assistant_label(std::string_view label);
   void set_markdown(std::string_view markdown, const std::vector<core::Source>& sources,
-                    const ResolvedTheme& theme);
+                    const ResolvedTheme& theme, ReplyImages images = {});
   void set_plain_status(std::string_view text, COLORREF color, const ResolvedTheme& theme);
   void clear();
 
@@ -67,7 +68,7 @@ private:
   struct MathBox;
 
   struct Segment {
-    enum class Kind { Text, CodePill, Math };
+    enum class Kind { Text, CodePill, Math, Image };
     Kind kind = Kind::Text;
     int x = 0;
     int y = 0;
@@ -81,11 +82,14 @@ private:
     bool underline = false;
     bool bold = false;
     std::shared_ptr<MathBox> math;
+    std::shared_ptr<ReplyImage> image;
     std::size_t text_start = 0;
     std::size_t text_end = 0;
   };
 
   struct VisualLine {
+    int cell_left = 0;
+    int cell_right = 0;
     int y = 0;
     int h = 0;
     int baseline = 0;
@@ -93,7 +97,7 @@ private:
   };
 
   struct CardRect {
-    enum class Kind { CodeCard, MathCard, BlockQuoteBar, HorizontalRule };
+    enum class Kind { CodeCard, MathCard, BlockQuoteBar, HorizontalRule, TableHeader, TableCell };
     Kind kind = Kind::CodeCard;
     RECT rc{};
     std::wstring header;
@@ -117,6 +121,8 @@ private:
   [[nodiscard]] RECT scrollbar_thumb_rect(const RECT& client) const;
   [[nodiscard]] std::size_t hit_test_char(int mx, int my) const;
   [[nodiscard]] std::string hit_test_link(int mx, int my) const;
+  [[nodiscard]] std::shared_ptr<ReplyImage> hit_test_image(int mx, int my) const;
+  std::weak_ptr<ReplyImage> pressed_image_;
   void copy_selection_to_clipboard(bool copy_all, bool raw_markdown);
   void show_context_menu(int screen_x, int screen_y);
 
@@ -126,6 +132,7 @@ private:
 
   std::string assistant_label_;
   std::string last_markdown_;
+  ReplyImages images_;
   std::vector<core::Source> last_sources_;
   bool plain_status_mode_ = false;
   std::string plain_status_text_;

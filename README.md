@@ -12,7 +12,7 @@ A lightweight **native C++20 Windows** AI assistant with zero Node.js, WebView2,
 
 | Area / Nhóm | Capabilities / Tính năng | Status |
 | --- | --- | --- |
-| **Popup & Quick Actions** | Win32 popup with DWM dark/light theme, RichEdit 4.1 Markdown rendering, streaming responses, Explain / Summarize / Refine / Custom / Research intents | Implemented |
+| **Popup & Quick Actions** | Win32 popup with DWM dark/light theme, Markdown tables with column alignment, streaming responses, Explain / Summarize / Refine / Custom / Research intents | Implemented |
 | **Text Capture & Replacement** | Selection capture (UIA / IAccessible / Clipboard fallback) and one-use selection replacement | Implemented |
 | **Screen & Region Capture** | Full-screen, region overlay, and window picker capture via GDI+ | Implemented |
 | **OCR** | Windows OCR bridge (default) and Ollama vision OCR (`glm-ocr:latest`) with repetition loop guard | Implemented |
@@ -31,7 +31,17 @@ A lightweight **native C++20 Windows** AI assistant with zero Node.js, WebView2,
 
 ## Default Keyboard Shortcuts / Phím tắt mặc định
 
-All shortcuts can be customized or cleared (disabled) in Settings (`src/core/settings.hpp`).
+In the prompt box, press `Ctrl+Z` to undo or `Ctrl+Y` to redo edits.
+
+The popup shows image generation progress when Antigravity calls `generate_image`.
+Replies can display embedded images, images from the agent's workspace or output directory,
+and Markdown images downloaded automatically from public HTTPS hosts.
+Click an image to enlarge it. Use the mouse wheel or `+` and `-` to zoom, drag to pan,
+and press `0` to fit the image to the window. Press `Ctrl+S` to save the original file
+or `Esc` to close the viewer.
+Right-click an image in the chat or viewer to copy it at full resolution or save the original file.
+
+The global shortcuts below can be customized or cleared (disabled) in Settings (`src/core/settings.hpp`).
 
 | Action / Tác vụ | Default Shortcut |
 | --- | --- |

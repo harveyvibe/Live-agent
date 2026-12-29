@@ -39,6 +39,14 @@ std::string extract_text_content(const nlohmann::json& content_field) {
     for (const auto& part : content_field) {
       if (part.is_object() && part.contains("text") && part.at("text").is_string()) {
         out.append(part.at("text").get<std::string>());
+      } else if (part.is_object() && part.contains("image_url")) {
+        const auto& image = part.at("image_url");
+        const auto& url = image.is_object() && image.contains("url") ? image.at("url") : image;
+        if (url.is_string()) {
+          const auto& src = url.get_ref<const std::string&>();
+          if (src.starts_with("https://") || src.starts_with("data:image/"))
+            out += "\n![Image](" + src + ")\n";
+        }
       } else if (part.is_string()) {
         out.append(part.get<std::string>());
       }
@@ -260,6 +268,8 @@ Result<SseChatDelta, ProviderError> SseChatAccumulator::push_line(std::string_vi
     if (delta->contains("content") && !delta->at("content").is_null()) {
       out.content_delta = extract_text_content(delta->at("content"));
     }
+    if (delta->contains("images") && delta->at("images").is_array())
+      out.content_delta += extract_text_content(delta->at("images"));
     if (delta->contains("reasoning_content") && delta->at("reasoning_content").is_string()) {
       out.thinking_delta = delta->at("reasoning_content").get<std::string>();
     } else if (delta->contains("reasoning") && delta->at("reasoning").is_string()) {
@@ -353,6 +363,8 @@ Result<ChatMessage, ProviderError> parse_non_stream_response(std::string_view js
   if (msg.contains("content") && !msg.at("content").is_null()) {
     out.content = extract_text_content(msg.at("content"));
   }
+  if (msg.contains("images") && msg.at("images").is_array())
+    out.content += extract_text_content(msg.at("images"));
   if (msg.contains("reasoning_content") && msg.at("reasoning_content").is_string()) {
     out.thinking = msg.at("reasoning_content").get<std::string>();
   } else if (msg.contains("reasoning") && msg.at("reasoning").is_string()) {

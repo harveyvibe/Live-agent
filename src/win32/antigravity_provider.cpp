@@ -134,6 +134,19 @@ AntigravityProvider::~AntigravityProvider() {
   stop_process();
 }
 
+std::vector<fs::path> AntigravityProvider::image_roots() {
+  std::lock_guard guard(mutex_);
+  std::vector<fs::path> roots{options_.workspace};
+  if (account_ < options_.accounts.size()) {
+    const auto& dir = options_.accounts[account_].gemini_dir;
+    if (dir.empty())
+      roots.push_back(env_path("USERPROFILE") / L".gemini" / L"antigravity" / L"brain");
+    else
+      roots.push_back(dir / L"antigravity-acp" / L"brain");
+  }
+  return roots;
+}
+
 void AntigravityProvider::reset_session() {
   std::unique_lock guard(mutex_);
   active_session_id_.clear();
@@ -381,6 +394,12 @@ core::Result<std::string, ProviderError> AntigravityProvider::run_turn(
   auto on_update = [&](const acp::Message& m) -> Status {
     if (m.session_id != session_id)
       return Status::ok();
+    if (m.kind == acp::MessageKind::ToolCall && !options_.voice_mode &&
+        m.text == "generate_image") {
+      if (on_event)
+        on_event({core::GenerationEventKind::GeneratingImage, {}});
+      return Status::ok();
+    }
     if (m.kind == acp::MessageKind::ToolCall &&
         !acp::tool_allowed(m.text, options_.web_search, has_skills_)) {
       blocked = true;

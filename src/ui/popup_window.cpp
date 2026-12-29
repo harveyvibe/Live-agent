@@ -28,6 +28,7 @@
 #include <commdlg.h>
 #include <filesystem>
 #include <fstream>
+#include <richedit.h>
 #include <shellapi.h>
 #include <sstream>
 #include <windowsx.h>
@@ -58,6 +59,8 @@ enum PlusMenuId : UINT {
 };
 
 struct TurnDonePayload {
+  ReplyImages images;
+  bool generating_image = false;
   core::TurnIdentity identity;
   bool success = false;
   std::string final_text;
@@ -120,13 +123,27 @@ std::wstring get_edit_wide(HWND hwnd) {
   if (len <= 0)
     return {};
   std::wstring buf(static_cast<std::size_t>(len) + 1, L'\0');
-  GetWindowTextW(hwnd, buf.data(), len + 1);
-  buf.resize(static_cast<std::size_t>(len));
+  // Keep Rich Edit's single CR per line break so selection offsets match.
+  GETTEXTEX request{static_cast<DWORD>(buf.size() * sizeof(wchar_t)), GT_DEFAULT, 1200, nullptr,
+                    nullptr};
+  const auto copied = SendMessageW(hwnd, EM_GETTEXTEX, reinterpret_cast<WPARAM>(&request),
+                                   reinterpret_cast<LPARAM>(buf.data()));
+  buf.resize(static_cast<std::size_t>(copied));
   return buf;
 }
 
 std::string get_edit_utf8(HWND hwnd) {
-  return win32::wide_to_utf8(get_edit_wide(hwnd));
+  return core::utf8::normalize_lf(win32::wide_to_utf8(get_edit_wide(hwnd)));
+}
+
+void style_prompt(HWND edit, const ResolvedTheme& theme) {
+  SendMessageW(edit, WM_SETFONT, reinterpret_cast<WPARAM>(theme.ui_font), TRUE);
+  SendMessageW(edit, EM_SETBKGNDCOLOR, 0, theme.composer_bg);
+  CHARFORMAT2W format{};
+  format.cbSize = sizeof(format);
+  format.dwMask = CFM_COLOR;
+  format.crTextColor = theme.foreground;
+  SendMessageW(edit, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&format));
 }
 
 void set_ctrl_utf8(HWND hwnd, std::string_view utf8) {
@@ -197,6 +214,10 @@ bool PopupWindow::create(HICON app_icon) {
   apply_opacity();
   apply_window_dwm_style(hwnd_, theme_.is_dark, true, theme_.border);
   create_controls();
+  if (!prompt_edit_) {
+    destroy();
+    return false;
+  }
   update_assistant_label();
   layout_controls();
   update_context_banner();
@@ -230,7 +251,7 @@ void PopupWindow::apply_settings(const core::SettingsSnapshot& snapshot) {
   update_assistant_label();
   response_view_.apply_theme(theme_);
   if (prompt_edit_) {
-    SendMessageW(prompt_edit_, WM_SETFONT, reinterpret_cast<WPARAM>(theme_.ui_font), TRUE);
+    style_prompt(prompt_edit_, theme_);
   }
 
   RECT rc{};
@@ -271,11 +292,18 @@ void PopupWindow::create_controls() {
   response_view_.create(hwnd_, kIdResponse, 0, 0, 100, 100);
   response_view_.apply_theme(theme_);
 
+  static const HMODULE rich_edit = LoadLibraryW(L"Msftedit.dll");
+  if (!rich_edit)
+    return;
   prompt_edit_ = CreateWindowExW(
-      0, L"EDIT", L"",
+      0, MSFTEDIT_CLASS, L"",
       WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_MULTILINE | ES_WANTRETURN | ES_AUTOVSCROLL, 0, 0, 10,
       10, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdPrompt)), inst, nullptr);
-  SendMessageW(prompt_edit_, WM_SETFONT, reinterpret_cast<WPARAM>(theme_.ui_font), TRUE);
+  if (!prompt_edit_)
+    return;
+  SendMessageW(prompt_edit_, EM_SETTEXTMODE, TM_PLAINTEXT | TM_MULTILEVELUNDO, 0);
+  style_prompt(prompt_edit_, theme_);
+  SendMessageW(prompt_edit_, EM_SETEVENTMASK, 0, ENM_CHANGE);
   SetWindowSubclass(prompt_edit_, input_subclass_proc, 1, reinterpret_cast<DWORD_PTR>(this));
 }
 
@@ -1008,15 +1036,46 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
       }
     }
 
+    bool generating_image = false;
+    bool embedded_image = false;
+    std::string tail;
     auto stream_cb = [&](const core::GenerationEvent& ev) {
-      if (ev.kind == core::GenerationEventKind::Reset) {
+      if (ev.kind == core::GenerationEventKind::GeneratingImage) {
+        generating_image = true;
+        post_status("Đang tạo ảnh…");
+      } else if (ev.kind == core::GenerationEventKind::Reset) {
+        embedded_image = false;
+        tail.clear();
         PostMessageW(target_hwnd, kMsgStreamReset, 0, 0);
       } else if (!ev.text.empty()) {
+        // Avoid laying out a partial base64 payload on every token.
+        if (embedded_image)
+          return;
+        tail += ev.text;
+        if (tail.find("data:image/") != tail.npos) {
+          embedded_image = true;
+          post_status("Đang nhận ảnh…");
+          return;
+        }
+        if (tail.size() > 10)
+          tail.erase(0, tail.size() - 10);
         auto* str = new std::string(ev.text);
         if (!PostMessageW(target_hwnd, kMsgStreamDelta, 0, reinterpret_cast<LPARAM>(str))) {
           delete str;
         }
       }
+    };
+
+    auto finish_reply = [&](TurnDonePayload* done) {
+      done->generating_image = generating_image;
+      if (done->final_text.find("![") != std::string::npos) {
+        post_status("Đang tải ảnh…");
+        done->images = load_reply_images(done->final_text, http, cancel,
+                                         antigravity ? antigravity->image_roots()
+                                                     : std::vector<std::filesystem::path>{});
+      }
+      if (!PostMessageW(target_hwnd, kMsgTurnDone, 0, reinterpret_cast<LPARAM>(done)))
+        delete done;
     };
 
     if (antigravity) {
@@ -1040,9 +1099,7 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
       done->final_text = std::move(reply.value().content);
       done->history_without_final = std::move(history);
       done->sources = prev_sources;
-      if (!PostMessageW(target_hwnd, kMsgTurnDone, 0, reinterpret_cast<LPARAM>(done))) {
-        delete done;
-      }
+      finish_reply(done);
       return;
     }
 
@@ -1105,9 +1162,7 @@ void PopupWindow::submit_prompt(const core::PromptIntent& intent) {
     done->final_text = std::move(run_res.value().final_answer);
     done->history_without_final = std::move(run_res.value().history_without_final_answer);
     done->sources = std::move(run_res.value().sources);
-    if (!PostMessageW(target_hwnd, kMsgTurnDone, 0, reinterpret_cast<LPARAM>(done))) {
-      delete done;
-    }
+    finish_reply(done);
   });
 }
 
@@ -1276,6 +1331,10 @@ LRESULT CALLBACK PopupWindow::input_subclass_proc(HWND hwnd, UINT msg, WPARAM wp
       self->hide_and_cancel();
       return 0;
     }
+    if ((wp == 'Z' || wp == 'Y') && ctrl && !alt) {
+      SendMessageW(hwnd, wp == 'Y' ? EM_REDO : EM_UNDO, 0, 0);
+      return 0;
+    }
     if (wp == VK_BACK && ctrl && !alt) {
       perform_ctrl_backspace(hwnd);
       return 0;
@@ -1300,8 +1359,8 @@ LRESULT CALLBACK PopupWindow::input_subclass_proc(HWND hwnd, UINT msg, WPARAM wp
       return 0;
     }
   } else if (msg == WM_CHAR) {
-    // Swallow ASCII DEL (0x7F from Ctrl+Backspace), Ctrl+A (0x01), and plain Enter (0x0D)
-    if (wp == 0x7F || wp == 0x01) {
+    // Suppress translated characters for shortcuts already handled on keydown.
+    if (wp == 0x7F || wp == 0x01 || wp == 0x19 || wp == 0x1A) {
       return 0;
     }
     if (wp == VK_RETURN && !win32::is_key_down(VK_SHIFT)) {
@@ -1534,8 +1593,20 @@ LRESULT PopupWindow::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
         has_initial_turn_ = true;
         last_completed_reply_ = done->final_text;
         last_sources_ = std::move(done->sources);
-        response_view_.set_markdown(last_completed_reply_, last_sources_, theme_);
         status_text_.clear();
+        if (!done->images.empty()) {
+          const auto loaded =
+              std::count_if(done->images.begin(), done->images.end(),
+                            [](const auto& entry) { return entry.second != nullptr; });
+          if (loaded == 0)
+            status_text_ = "Không thể hiển thị ảnh.";
+          else if (static_cast<std::size_t>(loaded) != done->images.size())
+            status_text_ = "Một số ảnh không hiển thị được.";
+          else
+            status_text_ = done->generating_image ? "Đã tạo ảnh." : "Đã nhận ảnh.";
+        }
+        response_view_.set_markdown(last_completed_reply_, last_sources_, theme_,
+                                    std::move(done->images));
       } else {
         conversation_.finish(done->identity, std::nullopt);
         response_view_.set_plain_status(done->error_text, theme_.error_text, theme_);

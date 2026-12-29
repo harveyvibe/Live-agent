@@ -1,5 +1,6 @@
 #include "core/base64.hpp"
 #include "core/settings.hpp"
+#include "ui/reply_images.hpp"
 
 #include "win32/hotkeys.hpp"
 #include "win32/ollama_provider.hpp"
@@ -17,8 +18,10 @@
 
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <doctest/doctest.h>
 #include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -276,6 +279,60 @@ TEST_CASE("win32 GDI+ resize, PNG encode, and Base64 round-trip") {
   auto decoded = templlm::core::base64::decode(b64);
   REQUIRE(decoded.is_ok());
   CHECK(decoded.value() == png.value());
+}
+
+TEST_CASE("Reply images decode PNGs and reject invalid or out-of-scope sources") {
+  templlm::win32::GdiPlusSession session;
+  REQUIRE(session.ok());
+  templlm::win32::WinHttpClient http;
+  templlm::core::CancellationToken cancel;
+  const auto png = templlm::win32::encode_png_bytes(make_solid_image(120, 64, 40, 50, 60));
+  REQUIRE(png.is_ok());
+  const auto data = templlm::core::base64::encode(png.value());
+  std::string text = "![result](data:image/png;base64," + data +
+                     ")\n"
+                     "![broken](data:image/png;base64,AAAA)\n"
+                     "![private](https://127.0.0.1/image.png)";
+  const auto images = templlm::ui::load_reply_images(text, http, cancel, {});
+  CHECK(text.find("base64") == std::string::npos);
+  REQUIRE(images.size() == 3);
+  CHECK(images.at("reply-image:0") != nullptr);
+  CHECK(images.at("reply-image:1") == nullptr);
+  CHECK(images.at("https://127.0.0.1/image.png") == nullptr);
+
+  const auto dir = std::filesystem::temp_directory_path() /
+                   ("templlm-reply-" + std::to_string(GetCurrentProcessId()));
+  std::filesystem::create_directories(dir / "allowed");
+  const auto& result = images.at("reply-image:0");
+  REQUIRE(result != nullptr);
+  CHECK(result->extension == L".png");
+  const auto dib = result->clipboard_dib();
+  REQUIRE(dib.size() == sizeof(BITMAPV5HEADER) + 120 * 64 * 4);
+  BITMAPV5HEADER header{};
+  std::memcpy(&header, dib.data(), sizeof(header));
+  CHECK(header.bV5Width == 120);
+  CHECK(header.bV5Height == -64);
+  CHECK(header.bV5BitCount == 32);
+  CHECK(dib[sizeof(header)] == 40);
+  CHECK(dib[sizeof(header) + 1] == 50);
+  CHECK(dib[sizeof(header) + 2] == 60);
+  CHECK(dib.back() == 255);
+  CHECK_FALSE(result->save(dir / "result.exe"));
+  REQUIRE(result->save(dir / "result.png"));
+  {
+    std::ifstream file(dir / "result.png", std::ios::binary);
+    const std::vector<std::uint8_t> saved(std::istreambuf_iterator<char>(file), {});
+    CHECK(saved == png.value());
+  }
+  std::string local = "![result](result.png)";
+  CHECK(templlm::ui::load_reply_images(local, http, cancel, {dir}).at("result.png") != nullptr);
+  local = "![outside](../result.png)";
+  CHECK(
+      templlm::ui::load_reply_images(local, http, cancel, {dir / "allowed"}).at("../result.png") ==
+      nullptr);
+  std::filesystem::remove(dir / "result.png");
+  std::filesystem::remove(dir / "allowed");
+  std::filesystem::remove(dir);
 }
 
 TEST_CASE("win32 OCR image preparation geometry matches TempLLM limits") {
