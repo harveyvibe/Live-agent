@@ -28,3 +28,5 @@ voice/.venv/
 voice/models/
 __pycache__/
 *.pyc
+
+.worktrees/

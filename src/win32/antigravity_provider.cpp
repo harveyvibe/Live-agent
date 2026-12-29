@@ -84,7 +84,7 @@ AntigravityOptions discover_antigravity(const std::string& account_dir, bool web
   out.workspace = app_config_dir() / L"agy-workspace";
 
   std::error_code ec;
-  out.executable = env_path("TEMPLLM_AGY");
+  out.executable = env_path("LIVE_AGENT_AGY");
   if (out.executable.empty()) {
     const fs::path installed = env_path("LOCALAPPDATA") / L"agy" / L"bin" / L"agy.exe";
     out.executable = fs::exists(installed, ec) ? installed : fs::path(L"agy.exe");
@@ -118,7 +118,6 @@ AntigravityOptions discover_antigravity_voice(const std::string& account_dir, bo
                                               std::string voice_persona) {
   AntigravityOptions out = discover_antigravity(account_dir, web_search);
   out.workspace = app_config_dir() / L"agy-voice-workspace";
-  out.voice_mode = true;
   out.skills_dir = skills_dir.empty() ? default_skills_dir() : skills_dir;
   out.voice_persona = std::move(voice_persona);
   return out;
@@ -167,18 +166,12 @@ AntigravityProvider::Status AntigravityProvider::start_process() {
   std::error_code ec;
   const fs::path agent_dir = options_.workspace / L".agents" / L"agents";
   fs::create_directories(agent_dir, ec);
-  has_skills_ =
-      options_.voice_mode && sync_workspace_skills(options_.workspace, options_.skills_dir);
-  const std::string_view agent_name = options_.voice_mode ? acp::kVoiceAgentName : acp::kAgentName;
+  has_skills_ = sync_workspace_skills(options_.workspace, options_.skills_dir);
+  const std::string_view agent_name = acp::kVoiceAgentName;
   {
     const fs::path agent_file = agent_dir / (utf8_to_wide(agent_name) + L".md");
     std::ofstream agent(agent_file, std::ios::binary | std::ios::trunc);
-    if (options_.voice_mode) {
-      agent << acp::voice_agent_definition(options_.web_search, has_skills_,
-                                           options_.voice_persona);
-    } else {
-      agent << acp::agent_definition(options_.web_search);
-    }
+    agent << acp::voice_agent_definition(options_.web_search, has_skills_, options_.voice_persona);
     if (!agent)
       return Status::err(failed("Could not write the Antigravity agent definition."));
   }
@@ -225,7 +218,7 @@ AntigravityProvider::Status AntigravityProvider::start_process() {
                               "backend to Ollama in Settings."));
   }
 
-  // The job takes the CLI's helper processes down with it, including when TempLLM exits.
+  // The job takes the CLI's helper processes down with it, including when LiveAgent exits.
   job_ = CreateJobObjectW(nullptr, nullptr);
   if (job_) {
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
@@ -394,12 +387,6 @@ core::Result<std::string, ProviderError> AntigravityProvider::run_turn(
   auto on_update = [&](const acp::Message& m) -> Status {
     if (m.session_id != session_id)
       return Status::ok();
-    if (m.kind == acp::MessageKind::ToolCall && !options_.voice_mode &&
-        m.text == "generate_image") {
-      if (on_event)
-        on_event({core::GenerationEventKind::GeneratingImage, {}});
-      return Status::ok();
-    }
     if (m.kind == acp::MessageKind::ToolCall &&
         !acp::tool_allowed(m.text, options_.web_search, has_skills_)) {
       blocked = true;
@@ -506,7 +493,7 @@ core::Result<std::vector<core::ModelInfo>, ProviderError> AntigravityProvider::l
 
 core::Result<std::optional<bool>, ProviderError>
 AntigravityProvider::supports_tools(const std::string&, const core::CancellationToken&) {
-  // The CLI runs its own tools; it cannot call TempLLM's.
+  // The CLI runs its own tools; it cannot call LiveAgent's.
   return core::Result<std::optional<bool>, ProviderError>::ok(false);
 }
 

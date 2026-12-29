@@ -1,4 +1,4 @@
-"""TempLLM OpenAI-compatible local Voice Sidecar server.
+"""Live Agent OpenAI-compatible local Voice Sidecar server.
 
 Implements:
   - GET  /health
@@ -58,10 +58,10 @@ except ImportError:  # pragma: no cover - optional in pure-stdlib test environme
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fast_engines  # noqa: E402
 
-LOGGER = logging.getLogger("templlm.voice")
+LOGGER = logging.getLogger("liveagent.voice")
 
 DEFAULT_HOST = "127.0.0.1"
-DEFAULT_PORT = 8765
+DEFAULT_PORT = 31700
 DEFAULT_WHISPER_MODEL = "small"
 DEFAULT_WHISPER_ALLOWED_LANGUAGES: Tuple[str, ...] = ("vi", "en")
 DEFAULT_KOKORO_VOICE = "af_heart"
@@ -365,7 +365,7 @@ class SpeechRequestPayload:
 
 def default_models_dir() -> Path:
     """Resolve the default directory used to store voice model files."""
-    env_dir = os.environ.get("TEMPLLM_VOICE_MODELS_DIR", "").strip()
+    env_dir = os.environ.get("LIVE_AGENT_VOICE_MODELS_DIR", "").strip()
     if env_dir:
         return Path(env_dir).expanduser().resolve()
     return (Path(__file__).resolve().parent / "models").resolve()
@@ -430,7 +430,7 @@ def resolve_whisper_model(model: Optional[str]) -> str:
     """Resolve a requested Whisper model name, mapping empty/auto/whisper-1 to the default."""
     cleaned = (model or "").strip()
     if not cleaned or cleaned.lower() in ("auto", "whisper-1"):
-        env_default = os.environ.get("TEMPLLM_WHISPER_MODEL", DEFAULT_WHISPER_MODEL).strip()
+        env_default = os.environ.get("LIVE_AGENT_WHISPER_MODEL", DEFAULT_WHISPER_MODEL).strip()
         return env_default or DEFAULT_WHISPER_MODEL
     return cleaned
 
@@ -448,9 +448,9 @@ def normalize_whisper_language(language: Optional[str]) -> Optional[str]:
 def resolve_whisper_allowed_languages() -> Optional[Tuple[str, ...]]:
     """Return allowed languages for Whisper auto-detection (default ('vi', 'en')).
 
-    Set TEMPLLM_WHISPER_ALLOWED_LANGUAGES=all (or '*') to allow unconstrained 99-language detection.
+    Set LIVE_AGENT_WHISPER_ALLOWED_LANGUAGES=all (or '*') to allow unconstrained 99-language detection.
     """
-    raw = os.environ.get("TEMPLLM_WHISPER_ALLOWED_LANGUAGES", "").strip().lower()
+    raw = os.environ.get("LIVE_AGENT_WHISPER_ALLOWED_LANGUAGES", "").strip().lower()
     if not raw:
         return DEFAULT_WHISPER_ALLOWED_LANGUAGES
     if raw in ("all", "*"):
@@ -628,7 +628,7 @@ def _download_file(url: str, dest: Path, timeout: int = 60) -> None:
     part_path = dest.with_suffix(dest.suffix + ".part")
     req = urllib.request.Request(
         url,
-        headers={"User-Agent": "TempLLM-Voice-Sidecar/1.0"},
+        headers={"User-Agent": "Live Agent-Voice-Sidecar/1.0"},
     )
     try:
         LOGGER.info("Downloading %s -> %s", url, dest)
@@ -688,14 +688,14 @@ class VoiceEngineManager:
         )
 
     def _default_whisper_cpu_threads(self) -> int:
-        raw = os.environ.get("TEMPLLM_WHISPER_CPU_THREADS", "").strip()
+        raw = os.environ.get("LIVE_AGENT_WHISPER_CPU_THREADS", "").strip()
         if raw.isdigit() and int(raw) > 0:
             return int(raw)
         return min(max((os.cpu_count() or 4), 2), 6)
 
     def _resolve_whisper_target(self) -> Tuple[str, str]:
-        requested_device = os.environ.get("TEMPLLM_WHISPER_DEVICE", "auto").strip().lower() or "auto"
-        requested_compute = os.environ.get("TEMPLLM_WHISPER_COMPUTE_TYPE", "").strip().lower()
+        requested_device = os.environ.get("LIVE_AGENT_WHISPER_DEVICE", "auto").strip().lower() or "auto"
+        requested_compute = os.environ.get("LIVE_AGENT_WHISPER_COMPUTE_TYPE", "").strip().lower()
 
         if requested_device == "auto":
             cuda_ready = False
@@ -1070,10 +1070,10 @@ class VoiceEngineManager:
             ) from exc
 
         init_kwargs: Dict[str, Any] = {}
-        env_mode = os.environ.get("TEMPLLM_VIENEU_MODE", "").strip().lower() or DEFAULT_VIENEU_MODE
-        env_backbone = os.environ.get("TEMPLLM_VIENEU_BACKBONE", "").strip()
-        env_device = os.environ.get("TEMPLLM_VIENEU_DEVICE", "cpu").strip() or "cpu"
-        env_steps_raw = os.environ.get("TEMPLLM_VIENEU_STEPS", "").strip()
+        env_mode = os.environ.get("LIVE_AGENT_VIENEU_MODE", "").strip().lower() or DEFAULT_VIENEU_MODE
+        env_backbone = os.environ.get("LIVE_AGENT_VIENEU_BACKBONE", "").strip()
+        env_device = os.environ.get("LIVE_AGENT_VIENEU_DEVICE", "cpu").strip() or "cpu"
+        env_steps_raw = os.environ.get("LIVE_AGENT_VIENEU_STEPS", "").strip()
         nano_steps = int(env_steps_raw) if env_steps_raw.isdigit() and int(env_steps_raw) > 0 else DEFAULT_VIENEU_NANO_STEPS
 
         target_fn = Vieneu if callable(Vieneu) and not isinstance(Vieneu, type) else Vieneu.__init__
@@ -1233,7 +1233,7 @@ def create_app(
 
     engine_manager = manager or VoiceEngineManager(models_dir=models_dir)
     fastapi_app = FastAPI(
-        title="TempLLM Voice Sidecar",
+        title="Live Agent Voice Sidecar",
         description="OpenAI-compatible local STT (faster-whisper) & TTS (VieNeu-TTS + Kokoro ONNX) server.",
         version="1.0.0",
     )
@@ -1293,20 +1293,22 @@ def create_app(
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
-    """Parse CLI arguments for launching the TempLLM Voice Sidecar."""
+    """Parse CLI arguments for launching the Live Agent Voice Sidecar."""
     parser = argparse.ArgumentParser(
-        description="TempLLM local OpenAI-compatible Voice Sidecar (STT + TTS)."
+        description="Live Agent local OpenAI-compatible Voice Sidecar (STT + TTS)."
     )
     parser.add_argument(
         "--host",
         default=DEFAULT_HOST,
         help=f"Bind address (default: {DEFAULT_HOST}).",
     )
+    port = os.environ.get("VOICE_PORT", "")
+    valid_port = port.isascii() and port.isdecimal() and len(port) <= 5 and 0 < int(port) <= 65535
     parser.add_argument(
         "--port",
         type=int,
-        default=DEFAULT_PORT,
-        help=f"Listen port (default: {DEFAULT_PORT}).",
+        default=int(port) if valid_port else DEFAULT_PORT,
+        help=f"Listen port (default: VOICE_PORT or {DEFAULT_PORT}).",
     )
     parser.add_argument(
         "--models-dir",

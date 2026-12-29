@@ -22,13 +22,7 @@ TEST_CASE("AppConfig and Appearance defaults match specification") {
   CHECK(cfg.has_completed_onboarding == false);
   CHECK(cfg.ocr_assistance == false);
 
-  CHECK(cfg.shortcuts.open_popup == "Ctrl+Shift+Space");
   CHECK(cfg.shortcuts.voice_chat == "Ctrl+Alt+V");
-  CHECK(cfg.shortcuts.summarize == "Ctrl+Shift+S");
-  CHECK(cfg.shortcuts.explain == "Ctrl+Shift+E");
-  CHECK(cfg.shortcuts.refine == "Ctrl+Shift+R");
-  CHECK(cfg.shortcuts.capture_screen == "Ctrl+Shift+I");
-  CHECK(cfg.shortcuts.capture_region == "Ctrl+Shift+G");
 
   CHECK(cfg.appearance.mode == ColorMode::System);
   CHECK(cfg.appearance.accent == "#8b5cf6");
@@ -56,7 +50,7 @@ TEST_CASE("AppConfig normalization trims URL slashes, model, and colors") {
   cfg.openai_base_url = "  http://127.0.0.1:9000/v1///  ";
   cfg.openai_model = "  gpt-4o-mini  ";
   cfg.ocr_model = "  glm-ocr:latest  ";
-  cfg.shortcuts.capture_region = "   ";
+  cfg.shortcuts.voice_chat = "   ";
   cfg.appearance.accent = "  #AABBCC ";
   cfg.appearance.light_background = "   ";
   cfg.appearance.dark_background = "#010203";
@@ -70,7 +64,7 @@ TEST_CASE("AppConfig normalization trims URL slashes, model, and colors") {
   REQUIRE(norm.value().openai_model.has_value());
   CHECK(*norm.value().openai_model == "gpt-4o-mini");
   CHECK(norm.value().ocr_model == "glm-ocr:latest");
-  CHECK(norm.value().shortcuts.capture_region.empty());
+  CHECK(norm.value().shortcuts.voice_chat.empty());
   CHECK(norm.value().appearance.accent == "#aabbcc");
   CHECK(!norm.value().appearance.light_background.has_value());
   REQUIRE(norm.value().appearance.dark_background.has_value());
@@ -117,7 +111,7 @@ TEST_CASE("AppConfig rejects invalid URL, OCR settings, shortcuts, and appearanc
     CHECK(cfg.normalized().is_err());
   }
 
-  SUBCASE("Invalid and duplicate shortcuts") {
+  SUBCASE("Invalid shortcuts") {
     CHECK(parse_shortcut("").is_err());
     CHECK(parse_shortcut("Space").is_err());
     CHECK(parse_shortcut("Ctrl+").is_err());
@@ -130,11 +124,7 @@ TEST_CASE("AppConfig rejects invalid URL, OCR settings, shortcuts, and appearanc
     CHECK(parsed.value().vk_code == 0x7Bu);
 
     AppConfig cfg;
-    cfg.shortcuts.explain = "NotAShortcut";
-    CHECK(cfg.normalized().is_err());
-
-    cfg = AppConfig{};
-    cfg.shortcuts.explain = "shift+ctrl+s";
+    cfg.shortcuts.voice_chat = "NotAShortcut";
     CHECK(cfg.normalized().is_err());
   }
 
@@ -221,8 +211,8 @@ TEST_CASE("Legacy JSON fields are ignored and no secrets are serialized") {
   CHECK(roundtrip == loaded);
 }
 
-TEST_CASE("make_settings_snapshot applies TEMPLLM_OLLAMA_MODEL override") {
-  CHECK(kModelOverrideEnv == "TEMPLLM_OLLAMA_MODEL");
+TEST_CASE("make_settings_snapshot applies LIVE_AGENT_OLLAMA_MODEL override") {
+  CHECK(kModelOverrideEnv == "LIVE_AGENT_OLLAMA_MODEL");
 
   AppConfig cfg;
   const auto default_snap = make_settings_snapshot(cfg, "env-model", false);
@@ -291,4 +281,13 @@ TEST_CASE("validate_search_api_key validates format, empties, whitespace, contro
   CHECK(validate_search_api_key(std::string("abc\x80"
                                             "def"))
             .is_err());
+}
+
+TEST_CASE("Live Agent registers only the configured voice shortcut") {
+  const nlohmann::json legacy = {{"shortcuts", {{"openPopup", "Alt+V"}, {"voiceChat", "Alt+V"}}}};
+  auto normalized = legacy.get<AppConfig>().normalized();
+  REQUIRE(normalized.is_ok());
+  const auto bindings = normalized.value().shortcuts.bindings();
+  REQUIRE(bindings.size() == 1);
+  CHECK(bindings.front().second == "Alt+V");
 }

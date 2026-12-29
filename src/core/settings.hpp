@@ -23,7 +23,7 @@ inline constexpr std::uint32_t kMaxOcrNumPredict = 8192;
 inline constexpr std::uint32_t kMinOcrNumCtx = 4096;
 inline constexpr std::uint32_t kMaxOcrNumCtx = 32768;
 inline constexpr std::string_view kDefaultAntigravityModel = "gemini-helium-medium";
-inline constexpr std::string_view kModelOverrideEnv = "TEMPLLM_OLLAMA_MODEL";
+inline constexpr std::string_view kModelOverrideEnv = "LIVE_AGENT_OLLAMA_MODEL";
 
 // Platform-independent modifier flags (aligned with Win32 MOD_* bits).
 enum ShortcutModifier : std::uint32_t {
@@ -46,15 +46,9 @@ struct ParsedShortcut {
 [[nodiscard]] Result<ParsedShortcut> parse_shortcut(std::string_view text);
 
 struct ShortcutConfig {
-  std::string open_popup = "Ctrl+Shift+Space";
   std::string voice_chat = "Ctrl+Alt+V";
-  std::string summarize = "Ctrl+Shift+S";
-  std::string explain = "Ctrl+Shift+E";
-  std::string refine = "Ctrl+Shift+R";
-  std::string capture_screen = "Ctrl+Shift+I";
-  std::string capture_region = "Ctrl+Shift+G";
 
-  [[nodiscard]] std::array<std::pair<std::string_view, std::string_view>, 7> bindings() const;
+  [[nodiscard]] std::array<std::pair<std::string_view, std::string_view>, 1> bindings() const;
   [[nodiscard]] Result<ShortcutConfig> normalized() const;
   bool operator==(const ShortcutConfig& other) const = default;
 };

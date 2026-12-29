@@ -9,25 +9,8 @@
 namespace templlm::core::templates {
 namespace {
 
-constexpr std::array<Template, 18> kCatalog = {{
-    {TemplateId::Assistant, "assistant", prompts::raw::kASSISTANT},
-    {TemplateId::RuntimeContext, "runtime-context", prompts::raw::kRUNTIME_CONTEXT},
-    {TemplateId::Clock, "clock", prompts::raw::kCLOCK},
-    {TemplateId::SearchEnabled, "capabilities/search-enabled", prompts::raw::kSEARCH_ENABLED},
-    {TemplateId::SearchDisabled, "capabilities/search-disabled", prompts::raw::kSEARCH_DISABLED},
-    {TemplateId::SearchUnavailable, "capabilities/search-unavailable",
-     prompts::raw::kSEARCH_UNAVAILABLE},
-    {TemplateId::AttachedFiles, "attached-files", prompts::raw::kATTACHED_FILES},
-    {TemplateId::ToolLoop, "tool-loop", prompts::raw::kTOOL_LOOP},
-    {TemplateId::WebEvidence, "web-evidence", prompts::raw::kWEB_EVIDENCE},
-    {TemplateId::Freshness, "freshness", prompts::raw::kFRESHNESS},
-    {TemplateId::RetrievalNote, "retrieval-note", prompts::raw::kRETRIEVAL_NOTE},
+constexpr std::array<Template, 2> kCatalog = {{
     {TemplateId::Ocr, "ocr", prompts::raw::kOCR},
-    {TemplateId::ExplainText, "actions/explain-text", prompts::raw::kEXPLAIN_TEXT},
-    {TemplateId::ExplainImage, "actions/explain-image", prompts::raw::kEXPLAIN_IMAGE},
-    {TemplateId::Summarize, "actions/summarize", prompts::raw::kSUMMARIZE},
-    {TemplateId::Refine, "actions/refine", prompts::raw::kREFINE},
-    {TemplateId::Research, "actions/research", prompts::raw::kRESEARCH},
     {TemplateId::Voice, "voice", prompts::raw::kVOICE},
 }};
 
@@ -62,12 +45,6 @@ std::span<const Template> all() {
 
 std::string text(TemplateId id) {
   return normalize_template_text(get(id).source);
-}
-
-std::string_view runtime_marker() {
-  const std::string_view src = prompts::raw::kRUNTIME_CONTEXT;
-  const std::size_t nl = src.find_first_of("\r\n");
-  return nl == std::string_view::npos ? src : src.substr(0, nl);
 }
 
 Result<std::string, RenderError> render(const Template& tpl, std::span<const Binding> values) {

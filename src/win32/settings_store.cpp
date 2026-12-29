@@ -25,7 +25,7 @@ core::Result<SettingsStore> SettingsStore::load_from(std::filesystem::path file_
   if (std::filesystem::exists(file_path)) {
     std::ifstream in(file_path, std::ios::in | std::ios::binary);
     if (!in) {
-      return core::Result<SettingsStore>::err("TempLLM could not read its saved settings file.");
+      return core::Result<SettingsStore>::err("LiveAgent could not read its saved settings file.");
     }
     std::ostringstream ss;
     ss << in.rdbuf();
@@ -79,7 +79,7 @@ core::Result<core::SettingsSnapshot> SettingsStore::update(const core::AppConfig
     std::filesystem::create_directories(file_path_.parent_path(), ec);
     if (ec) {
       return core::Result<core::SettingsSnapshot>::err(
-          "TempLLM could not create settings directory: " + ec.message());
+          "LiveAgent could not create settings directory: " + ec.message());
     }
   }
 
@@ -91,13 +91,13 @@ core::Result<core::SettingsSnapshot> SettingsStore::update(const core::AppConfig
     std::ofstream out(tmp_path, std::ios::out | std::ios::trunc | std::ios::binary);
     if (!out) {
       return core::Result<core::SettingsSnapshot>::err(
-          "TempLLM could not write temporary settings file.");
+          "LiveAgent could not write temporary settings file.");
     }
     out.write(serialized.data(), static_cast<std::streamsize>(serialized.size()));
     out.flush();
     if (!out) {
       std::filesystem::remove(tmp_path, ec);
-      return core::Result<core::SettingsSnapshot>::err("TempLLM could not flush settings.json.");
+      return core::Result<core::SettingsSnapshot>::err("LiveAgent could not flush settings.json.");
     }
   }
 
@@ -105,7 +105,7 @@ core::Result<core::SettingsSnapshot> SettingsStore::update(const core::AppConfig
                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
     std::filesystem::remove(tmp_path, ec);
     return core::Result<core::SettingsSnapshot>::err(
-        "TempLLM could not replace settings.json atomically.");
+        "LiveAgent could not replace settings.json atomically.");
   }
 
   {

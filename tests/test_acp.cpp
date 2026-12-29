@@ -22,9 +22,6 @@ TEST_CASE("ACP handles image tool announcements, direct images and tool results"
 }
 
 TEST_CASE("acp agent definition grants no file or shell tools") {
-  CHECK(acp::agent_definition(false).find("tools: [generate_image]") != std::string::npos);
-  CHECK(acp::agent_definition(true).find("tools: [search_web, generate_image]") !=
-        std::string::npos);
   CHECK(acp::tool_allowed("search_web", true));
   CHECK_FALSE(acp::tool_allowed("search_web", false));
   CHECK_FALSE(acp::tool_allowed("read_file", true));
@@ -99,19 +96,4 @@ TEST_CASE("acp parses responses, chunks, tool calls and requests") {
   CHECK(ask.kind == acp::MessageKind::ServerRequest);
   CHECK(acp::refusal_line(ask).find("cancelled") != std::string::npos);
   CHECK(acp::parse_line("not json").kind == acp::MessageKind::Other);
-}
-
-TEST_CASE("acp inlines attachments within a budget") {
-  Attachments files;
-  std::string body;
-  for (int i = 0; i < 300; ++i)
-    body += "line " + std::to_string(i) + "\n";
-  const std::span<const std::uint8_t> bytes(reinterpret_cast<const std::uint8_t*>(body.data()),
-                                            body.size());
-  REQUIRE(files.add("notes.txt", bytes).is_ok());
-
-  const std::string all = acp::inline_attachments(files);
-  CHECK(all.find("notes.txt") != std::string::npos);
-  CHECK(all.find("line 299") != std::string::npos);
-  CHECK(acp::inline_attachments(files, 200).find("[Attachment truncated]") != std::string::npos);
 }

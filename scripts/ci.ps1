@@ -154,23 +154,7 @@ try {
     Write-Host "VERSION: $version"
 
     $expectedPrompts = @(
-      "prompts\assistant.md",
-      "prompts\attached-files.md",
-      "prompts\clock.md",
-      "prompts\freshness.md",
       "prompts\ocr.md",
-      "prompts\retrieval-note.md",
-      "prompts\runtime-context.md",
-      "prompts\tool-loop.md",
-      "prompts\web-evidence.md",
-      "prompts\actions\explain-image.md",
-      "prompts\actions\explain-text.md",
-      "prompts\actions\refine.md",
-      "prompts\actions\research.md",
-      "prompts\actions\summarize.md",
-      "prompts\capabilities\search-disabled.md",
-      "prompts\capabilities\search-enabled.md",
-      "prompts\capabilities\search-unavailable.md",
       "prompts\voice.md"
     )
 
@@ -185,10 +169,10 @@ try {
     }
 
     $actualCount = @(Get-ChildItem -Path "prompts" -Recurse -File -Filter "*.md").Count
-    if ($actualCount -ne 18) {
-      throw "Expected 18 prompt markdown files under prompts/, found $actualCount."
+    if ($actualCount -ne 2) {
+      throw "Expected 2 prompt markdown files under prompts/, found $actualCount."
     }
-    Write-Host "Verified all 18 prompt files."
+    Write-Host "Verified all 2 prompt files."
 
     if (-not (Test-Path "CHANGELOG.md")) {
       throw "CHANGELOG.md not found."
@@ -214,14 +198,14 @@ try {
 
   # Stage 5: Headless binary smoke checks
   Invoke-Stage -Name "5/6 Headless binary smoke checks" -Action {
-    $exePath = Join-Path $repoRoot ("build\" + $Preset + "\TempLLM.exe")
+    $exePath = Join-Path $repoRoot ("build\" + $Preset + "\LiveAgent.exe")
     if (-not (Test-Path $exePath)) {
       throw "Built executable not found: $exePath"
     }
 
     $verOut = (Invoke-HeadlessExe -FilePath $exePath -Argument "--version").Trim()
     Write-Host "version output: $verOut"
-    $expectedVer = "TempLLM $($script:appVersion)"
+    $expectedVer = "LiveAgent $($script:appVersion)"
     if ($verOut -ne $expectedVer) {
       throw "Expected '$expectedVer', got '$verOut'"
     }
@@ -235,9 +219,9 @@ try {
 
   # Stage 6: Portable ZIP packaging
   Invoke-Stage -Name "6/6 Portable ZIP packaging" -Action {
-    $exePath = Join-Path $repoRoot ("build\" + $Preset + "\TempLLM.exe")
+    $exePath = Join-Path $repoRoot ("build\" + $Preset + "\LiveAgent.exe")
     $distDir = Join-Path $repoRoot "dist"
-    $zipName = "TempLLM-v$($script:appVersion)-win64-portable.zip"
+    $zipName = "LiveAgent-v$($script:appVersion)-win64-portable.zip"
     $zipPath = Join-Path $distDir $zipName
     $sumsPath = Join-Path $distDir "SHA256SUMS.txt"
 

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "ui/popup_window.hpp"
 #include "ui/tray_icon.hpp"
 #include "ui/voice_bar.hpp"
 
@@ -12,13 +11,13 @@
 
 namespace templlm::ui {
 
-class TempLlmApp {
+class LiveAgentApp {
 public:
-  TempLlmApp();
-  ~TempLlmApp();
+  LiveAgentApp();
+  ~LiveAgentApp();
 
-  TempLlmApp(const TempLlmApp&) = delete;
-  TempLlmApp& operator=(const TempLlmApp&) = delete;
+  LiveAgentApp(const LiveAgentApp&) = delete;
+  LiveAgentApp& operator=(const LiveAgentApp&) = delete;
 
   int run(HINSTANCE instance, bool start_hidden = false);
 
@@ -27,11 +26,7 @@ private:
   LRESULT handle_host_message(UINT msg, WPARAM wp, LPARAM lp);
 
   void handle_hotkey(int hotkey_id);
-  void open_popup_capture(std::optional<core::QuickAction> auto_action);
   void open_voice_chat_flow();
-  void capture_screen_flow();
-  void capture_region_flow();
-  void attach_window_flow();
   void open_settings();
   void reload_hotkeys();
 
@@ -42,7 +37,6 @@ private:
 
   win32::SingleInstanceGuard instance_guard_;
   std::unique_ptr<win32::SettingsStore> store_;
-  std::unique_ptr<PopupWindow> popup_;
   std::unique_ptr<VoiceBar> voice_bar_;
   TrayIcon tray_;
   win32::HotkeyManager hotkeys_;

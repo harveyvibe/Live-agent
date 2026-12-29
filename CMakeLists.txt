@@ -6,7 +6,7 @@ string(STRIP "${TEMPLLM_VERSION_RAW}" TEMPLLM_VERSION)
 project(templlm VERSION ${TEMPLLM_VERSION} LANGUAGES C CXX)
 
 if(NOT WIN32)
-  message(FATAL_ERROR "TempLLM C++ targets Windows only.")
+  message(FATAL_ERROR "LiveAgent C++ targets Windows only.")
 endif()
 
 set(CMAKE_CXX_STANDARD 20)
@@ -57,22 +57,13 @@ add_library(templlm_core STATIC
   src/core/appearance.cpp
   src/core/settings.cpp
   src/core/prompt.cpp
-  src/core/attachments.cpp
-  src/core/conversation.cpp
   src/core/timing.cpp
-  src/core/research.cpp
-  src/core/webpage.cpp
   src/core/ollama_protocol.cpp
   src/core/openai_protocol.cpp
-  src/core/agent.cpp
   src/core/acp.cpp
-  src/core/popup_position.cpp
-  src/core/markdown.cpp
   src/core/voice.cpp
   src/core/endpointer.cpp
   src/core/skills.cpp
-  src/core/latex.cpp
-  src/core/text_edit.cpp
 )
 add_dependencies(templlm_core templlm_generate_prompts)
 target_include_directories(templlm_core
@@ -103,15 +94,12 @@ if(TEMPLLM_BUILD_APP)
     src/win32/autostart.cpp
     src/win32/single_instance.cpp
     src/win32/hotkeys.cpp
-    src/win32/selection_capture.cpp
-    src/win32/selection_replacement.cpp
     src/win32/screen_capture.cpp
     src/win32/window_capture.cpp
     src/win32/windows_ocr.cpp
     src/win32/ollama_provider.cpp
     src/win32/openai_provider.cpp
     src/win32/antigravity_provider.cpp
-    src/win32/capture_input.cpp
     src/win32/audio_io.cpp
     src/win32/voice_sidecar.cpp
     src/win32/voice_turn.cpp
@@ -150,20 +138,14 @@ if(TEMPLLM_BUILD_APP)
   add_executable(templlm WIN32
     src/ui/theme.cpp
     src/ui/tray_icon.cpp
-    src/ui/rich_markdown.cpp
-    src/ui/reply_images.cpp
-    src/ui/image_viewer.cpp
-    src/ui/region_overlay.cpp
-    src/ui/window_picker.cpp
     src/ui/settings_dialog.cpp
-    src/ui/popup_window.cpp
     src/ui/voice_bar.cpp
     src/ui/app.cpp
     src/main.cpp
     src/resources/templlm.rc
   )
   target_include_directories(templlm PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/resources")
-  set_target_properties(templlm PROPERTIES OUTPUT_NAME TempLLM)
+  set_target_properties(templlm PROPERTIES OUTPUT_NAME LiveAgent)
   target_link_libraries(templlm PRIVATE templlm_win32)
   templlm_set_warnings(templlm)
 
@@ -191,19 +173,12 @@ if(TEMPLLM_BUILD_TESTS)
     tests/test_main.cpp
     tests/test_templates.cpp
     tests/test_settings.cpp
-    tests/test_prompt.cpp
-    tests/test_conversation.cpp
-    tests/test_attachments.cpp
-    tests/test_research_webpage.cpp
-    tests/test_agent.cpp
     tests/test_acp.cpp
     tests/test_ollama_protocol.cpp
     tests/test_openai_protocol.cpp
-    tests/test_popup_position_markdown.cpp
     tests/test_voice.cpp
     tests/test_endpointer.cpp
     tests/test_skills.cpp
-    tests/test_latex_text_edit.cpp
   )
   target_link_libraries(templlm_core_tests PRIVATE templlm_core)
   target_compile_definitions(templlm_core_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
@@ -212,7 +187,6 @@ if(TEMPLLM_BUILD_TESTS)
 
   if(TEMPLLM_BUILD_APP)
     add_executable(templlm_win32_tests
-      src/ui/reply_images.cpp
       tests/test_main.cpp
       tests/test_win32_smoke.cpp
     )

@@ -1,4 +1,4 @@
-"""Generate a multi-size Windows .ico (PNG-in-ICO) for TempLLM with zero external deps.
+"""Generate a multi-size Windows .ico (PNG-in-ICO) for LiveAgent with zero external deps.
 
 Creates src/resources/templlm.ico containing 16x16, 32x32, 48x48, and 256x256
 RGBA icons: a rounded #8b5cf6 purple badge with a crisp white 'T' glyph.

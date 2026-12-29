@@ -19,7 +19,7 @@ struct WindowChoice {
   bool minimized = false;
 };
 
-// Enumerates titled top-level application windows, excluding TempLLM itself and cloaked windows.
+// Enumerates titled top-level application windows, excluding LiveAgent itself and cloaked windows.
 [[nodiscard]] std::vector<WindowChoice> list_context_windows();
 
 // The window's own pixels at full size, also where other windows cover it.

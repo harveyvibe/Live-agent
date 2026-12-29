@@ -43,9 +43,9 @@ public:
 TEST_CASE("VoiceConfig defaults, JSON round-trip, and validation") {
   const VoiceConfig cfg;
   CHECK(cfg.auto_start_sidecar == true);
-  CHECK(cfg.stt_base_url == "http://127.0.0.1:8765/v1");
+  CHECK(cfg.stt_base_url == "http://127.0.0.1:31700/v1");
   CHECK(cfg.stt_model == "small");
-  CHECK(cfg.tts_base_url == "http://127.0.0.1:8765/v1");
+  CHECK(cfg.tts_base_url == "http://127.0.0.1:31700/v1");
   CHECK(cfg.tts_routing == TtsRouting::Auto);
   CHECK(cfg.tts_voice_vi == "auto");
   CHECK(cfg.tts_voice_en == "af_heart");
@@ -297,7 +297,7 @@ TEST_CASE("OpenAI-compatible STT and TTS HTTP clients format requests and handle
   auto stt = voice::transcribe_audio(http, cfg, wav, std::string("sk-test"), cancel);
   REQUIRE(stt.is_ok());
   CHECK(stt.value() == "Xin chào bạn");
-  CHECK(http.last_request.url == "http://127.0.0.1:8765/v1/audio/transcriptions");
+  CHECK(http.last_request.url == "http://127.0.0.1:31700/v1/audio/transcriptions");
   CHECK(http.last_request.disable_proxy);
   CHECK(http.last_request.method == "POST");
   CHECK(http.last_request.body.find("name=\"model\"") != std::string::npos);
@@ -307,7 +307,7 @@ TEST_CASE("OpenAI-compatible STT and TTS HTTP clients format requests and handle
   auto tts = voice::synthesize_speech(http, cfg, "Chào bạn nhé!", std::nullopt, cancel);
   REQUIRE(tts.is_ok());
   CHECK(tts.value().size() == 11u);
-  CHECK(http.last_request.url == "http://127.0.0.1:8765/v1/audio/speech");
+  CHECK(http.last_request.url == "http://127.0.0.1:31700/v1/audio/speech");
   CHECK(http.last_request.disable_proxy);
   const auto req_json = nlohmann::json::parse(http.last_request.body);
   CHECK(req_json.at("model") == "vieneu");

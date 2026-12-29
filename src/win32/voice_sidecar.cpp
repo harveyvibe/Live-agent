@@ -92,11 +92,11 @@ void close_handle(HANDLE& handle) noexcept {
     }
   }
 
-  // 3. %APPDATA%\TempLLM\voice\server.py and app_config_dir()\voice\server.py.
+  // 3. %APPDATA%\LiveAgent\voice\server.py and app_config_dir()\voice\server.py.
   const std::string appdata = get_env_utf8("APPDATA");
   if (!appdata.empty()) {
     const fs::path candidate =
-        fs::path(utf8_to_wide(appdata)) / L"TempLLM" / L"voice" / L"server.py";
+        fs::path(utf8_to_wide(appdata)) / L"LiveAgent" / L"voice" / L"server.py";
     if (is_existing_file(candidate)) {
       return Res::ok(candidate);
     }
@@ -229,7 +229,7 @@ VoiceSidecar::ensure_running(const VoiceSidecarOptions& opts, const core::Cancel
     return Res::ok();
   }
 
-  const std::uint16_t port = extract_local_port(opts.base_url).value_or(8765);
+  const std::uint16_t port = extract_local_port(opts.base_url).value_or(core::kDefaultVoicePort);
 
   auto script_res = locate_script(opts.script_path);
   if (!script_res) {

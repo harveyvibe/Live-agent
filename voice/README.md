@@ -1,10 +1,10 @@
-# TempLLM Voice Sidecar
+# Live Agent Voice Sidecar
 
-An open-source, **CPU ONNX (torch-free)** Python voice sidecar for **TempLLM** implementing the **OpenAI-compatible Audio API** locally over HTTP (`http://127.0.0.1:8765`).
+An open-source, **CPU ONNX (torch-free)** Python voice sidecar for **Live Agent** implementing the **OpenAI-compatible Audio API** locally over HTTP (`http://127.0.0.1:31700`).
 
 - **STT (`/v1/audio/transcriptions`)**: [`faster-whisper`](https://github.com/SYSTRAN/faster-whisper) (CTranslate2, auto-detects NVIDIA CUDA `int8_float16` when `cublas64_12.dll` is present and falls back cleanly to CPU `int8`; low-latency `beam_size=1`, `temperature=0.0`, `without_timestamps=True`, `vad_filter=True`).
 - **TTS (`/v1/audio/speech`)**: Automatic language routing between:
-  - **Vietnamese (and Vietnamese + English code-switching)** → [`VieNeu-TTS`](https://pypi.org/project/vieneu/) (`v3nano` ONNX CPU by default for fast real-time synthesis; set `TEMPLLM_VIENEU_MODE=v3turbo` for highest quality)
+  - **Vietnamese (and Vietnamese + English code-switching)** → [`VieNeu-TTS`](https://pypi.org/project/vieneu/) (`v3nano` ONNX CPU by default for fast real-time synthesis; set `LIVE_AGENT_VIENEU_MODE=v3turbo` for highest quality)
   - **English / non-Vietnamese** → [`Kokoro ONNX`](https://github.com/thewh1teagle/kokoro-onnx) (`kokoro-v1.0.onnx` + `voices-v1.0.bin`, 24 kHz PCM16 WAV)
 
 ---
@@ -13,8 +13,8 @@ An open-source, **CPU ONNX (torch-free)** Python voice sidecar for **TempLLM** i
 
 ```text
 +-----------------------+     HTTP (OpenAI Audio API)     +--------------------------------+
-|   TempLLM (Win32)     | ------------------------------> |  voice/server.py (FastAPI)     |
-|   127.0.0.1:8765      | <------------------------------ |  GET  /health                  |
+|   Live Agent (Win32)     | ------------------------------> |  voice/server.py (FastAPI)     |
+|   127.0.0.1:31700      | <------------------------------ |  GET  /health                  |
 +-----------------------+       JSON / audio/wav          |  POST /v1/audio/transcriptions |
                                                           |  POST /v1/audio/speech         |
                                                           +---------------+----------------+
@@ -46,7 +46,7 @@ Every utterance goes through both recognizers, and the more plausible transcript
 ### Key Design Choices
 - **Torch-free CPU ONNX stack**: Avoids 2.5 GB+ PyTorch/CUDA wheels, starts fast, and leaves GPU VRAM free for your main LLM or desktop workloads.
 - **Lazy loading with per-engine locks**: Models load only on first use and never double-load under concurrent requests.
-- **Safe VRAM fallback**: `faster-whisper` defaults to CPU `int8`. If you opt into CUDA via `TEMPLLM_WHISPER_DEVICE=cuda` (or `auto`) on a 4 GB VRAM laptop (such as Quadro T1000 / GTX 1650), any initialization failure falls back cleanly to CPU `int8`.
+- **Safe VRAM fallback**: `faster-whisper` defaults to CPU `int8`. If you opt into CUDA via `LIVE_AGENT_WHISPER_DEVICE=cuda` (or `auto`) on a 4 GB VRAM laptop (such as Quadro T1000 / GTX 1650), any initialization failure falls back cleanly to CPU `int8`.
 - **Actionable HTTP 503 errors**: If an engine package or model download is unavailable, the server responds with HTTP `503` and an actionable hint to run `scripts/setup-voice.ps1`.
 
 ---
@@ -57,7 +57,7 @@ Every utterance goes through both recognizers, and the more plausible transcript
 | --- | --- | --- | --- | --- |
 | **Lightweight Laptop (Default)** | 4-core x64 (Intel i5 / Ryzen 5) | 8 GB | Integrated or 4 GB VRAM (e.g., Quadro T1000) | Default CPU `int8`, Whisper `tiny` or `small`, ONNX TTS |
 | **Standard Desktop** | 6–8 core x64 | 16 GB | Any | Default CPU `int8`, Whisper `small` or `base`, ONNX TTS |
-| **Dedicated GPU (Optional)** | 6+ core x64 | 16 GB | 6 GB+ NVIDIA CUDA | `TEMPLLM_WHISPER_DEVICE=cuda` (`int8_float16`) |
+| **Dedicated GPU (Optional)** | 6+ core x64 | 16 GB | 6 GB+ NVIDIA CUDA | `LIVE_AGENT_WHISPER_DEVICE=cuda` (`int8_float16`) |
 
 ---
 
@@ -83,31 +83,31 @@ powershell -ExecutionPolicy Bypass -File scripts\setup-voice.ps1 -UseUv -Downloa
 ### 2. Run the sidecar server
 
 ```powershell
-.\voice\.venv\Scripts\python.exe voice\server.py --host 127.0.0.1 --port 8765
+.\voice\.venv\Scripts\python.exe voice\server.py --host 127.0.0.1
 ```
 
 ### 3. Verify endpoints
 
 ```powershell
 # Health check
-Invoke-RestMethod http://127.0.0.1:8765/health
+Invoke-RestMethod http://127.0.0.1:31700/health
 
 # Synthesize English (auto -> Kokoro ONNX)
-Invoke-WebRequest -Uri http://127.0.0.1:8765/v1/audio/speech `
+Invoke-WebRequest -Uri http://127.0.0.1:31700/v1/audio/speech `
   -Method Post `
   -ContentType "application/json" `
-  -Body '{"model":"auto","input":"Hello from TempLLM voice sidecar.","voice":"af_heart","response_format":"wav","speed":1.0}' `
+  -Body '{"model":"auto","input":"Hello from Live Agent voice sidecar.","voice":"af_heart","response_format":"wav","speed":1.0}' `
   -OutFile test_en.wav
 
 # Synthesize Vietnamese / code-switching (auto -> VieNeu-TTS)
-Invoke-WebRequest -Uri http://127.0.0.1:8765/v1/audio/speech `
+Invoke-WebRequest -Uri http://127.0.0.1:31700/v1/audio/speech `
   -Method Post `
   -ContentType "application/json" `
   -Body '{"model":"auto","input":"Xin chào, hôm nay mình refactor codebase và deploy API.","voice":"auto","response_format":"wav","speed":1.0}' `
   -OutFile test_vi.wav
 
 # Transcribe a WAV file (faster-whisper)
-curl.exe -s -X POST http://127.0.0.1:8765/v1/audio/transcriptions `
+curl.exe -s -X POST http://127.0.0.1:31700/v1/audio/transcriptions `
   -F "file=@test_en.wav" `
   -F "model=small" `
   -F "response_format=json"
@@ -137,25 +137,25 @@ python -m unittest voice\test_server.py -v
 | Option / Env Var | Default | Description |
 | --- | --- | --- |
 | `--host` | `127.0.0.1` | Bind host address |
-| `--port` | `8765` | Listen TCP port |
-| `--models-dir` / `TEMPLLM_VOICE_MODELS_DIR` | `voice/models` | Cache directory for Whisper & Kokoro model files |
+| `--port` | `31700` | Listen TCP port (defaults to `VOICE_PORT` when set) |
+| `--models-dir` / `LIVE_AGENT_VOICE_MODELS_DIR` | `voice/models` | Cache directory for Whisper & Kokoro model files |
 | `--preload-stt` | *(none)* | Warm up a Whisper model (or `zipformer`, which also warms up `piper`) in a background thread at startup without blocking `/health` |
-| `TEMPLLM_WHISPER_DEVICE` | `auto` | Whisper device (`auto`, `cuda`, `cpu`); `auto` uses CUDA `int8_float16` when available and falls back to CPU `int8` even on decode errors |
-| `TEMPLLM_WHISPER_COMPUTE_TYPE` | `int8_float16` (CUDA) / `int8` (CPU) | CTranslate2 compute precision |
-| `TEMPLLM_WHISPER_MODEL` | `small` | Default Whisper model when `model` is empty, `"auto"`, or `"whisper-1"` |
-| `TEMPLLM_VIENEU_MODE` | `v3nano` | VieNeu-TTS mode (`v3nano` for fast low-latency CPU synthesis, or `v3turbo` for 48 kHz quality) |
-| `TEMPLLM_VIENEU_STEPS` | `8` | Euler diffusion steps for VieNeu `v3nano` (`8` = fast, `16` = higher quality) |
+| `LIVE_AGENT_WHISPER_DEVICE` | `auto` | Whisper device (`auto`, `cuda`, `cpu`); `auto` uses CUDA `int8_float16` when available and falls back to CPU `int8` even on decode errors |
+| `LIVE_AGENT_WHISPER_COMPUTE_TYPE` | `int8_float16` (CUDA) / `int8` (CPU) | CTranslate2 compute precision |
+| `LIVE_AGENT_WHISPER_MODEL` | `small` | Default Whisper model when `model` is empty, `"auto"`, or `"whisper-1"` |
+| `LIVE_AGENT_VIENEU_MODE` | `v3nano` | VieNeu-TTS mode (`v3nano` for fast low-latency CPU synthesis, or `v3turbo` for 48 kHz quality) |
+| `LIVE_AGENT_VIENEU_STEPS` | `8` | Euler diffusion steps for VieNeu `v3nano` (`8` = fast, `16` = higher quality) |
 
 ---
 
 ## Plugging in External OpenAI-Compatible STT/TTS Servers
 
-Because TempLLM talks to standard **OpenAI Audio API** paths (`/v1/audio/transcriptions` and `/v1/audio/speech`), you can swap out this Python sidecar for any compatible local or cloud provider by changing the base URL (and optional API key / model name) in TempLLM settings:
+Because Live Agent talks to standard **OpenAI Audio API** paths (`/v1/audio/transcriptions` and `/v1/audio/speech`), you can swap out this Python sidecar for any compatible local or cloud provider by changing the base URL (and optional API key / model name) in Live Agent settings:
 
 | Provider / Server | STT (`/v1/audio/transcriptions`) | TTS (`/v1/audio/speech`) | Notes |
 | --- | --- | --- | --- |
-| **TempLLM Voice Sidecar** *(this repo)* | `http://127.0.0.1:8765/v1` | `http://127.0.0.1:8765/v1` | Local CPU ONNX, auto Vietnamese/English routing |
-| **[whisper.cpp server](https://github.com/ggml-org/whisper.cpp)** | `http://127.0.0.1:8080/v1` (or `/inference`) | — | Native C++ GGML STT server, zero Python |
+| **Live Agent Voice Sidecar** *(this repo)* | `http://127.0.0.1:31700/v1` | `http://127.0.0.1:31700/v1` | Local CPU ONNX, auto Vietnamese/English routing |
+| **[whisper.cpp server](https://github.com/ggml-org/whisper.cpp)** | `http://127.0.0.1:<port>/v1` (or `/inference`) | — | Native C++ GGML STT server, zero Python |
 | **[Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI)** | — | `http://127.0.0.1:8880/v1` | Dedicated OpenAI-compatible Kokoro TTS server |
 | **OpenAI Audio API** | `https://api.openai.com/v1` (`whisper-1`, `gpt-4o-mini-transcribe`) | `https://api.openai.com/v1` (`tts-1`, `gpt-4o-mini-tts`) | Requires OpenAI API key |
 | **Groq** | `https://api.groq.com/openai/v1` (`whisper-large-v3-turbo`) | — | Ultra-fast cloud Whisper; requires Groq API key |
@@ -165,7 +165,7 @@ Because TempLLM talks to standard **OpenAI Audio API** paths (`/v1/audio/transcr
 
 ## Tóm tắt tiếng Việt
 
-**TempLLM Voice Sidecar** là máy chủ giọng nói mã nguồn mở chạy cục bộ bằng **CPU ONNX (không cần PyTorch/CUDA)**, tương thích chuẩn **OpenAI Audio API** (`http://127.0.0.1:8765`):
+**Live Agent Voice Sidecar** là máy chủ giọng nói mã nguồn mở chạy cục bộ bằng **CPU ONNX (không cần PyTorch/CUDA)**, tương thích chuẩn **OpenAI Audio API** (`http://127.0.0.1:31700`):
 
 - **Nhận diện giọng nói (STT — `POST /v1/audio/transcriptions`)**: dùng `faster-whisper` (CTranslate2 CPU `int8` mặc định, `beam_size=1`, `vad_filter=True` cho độ trễ thấp; tự động rơi về CPU `int8` an toàn trên laptop 4 GB VRAM như Quadro T1000).
 - **Tổng hợp giọng nói (TTS — `POST /v1/audio/speech`)**: tự động nhận diện dấu tiếng Việt (`model="auto"`):

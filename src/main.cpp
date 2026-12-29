@@ -7,7 +7,6 @@
 #include "win32/win_utils.hpp"
 #include "win32/winhttp_client.hpp"
 
-#include <array>
 #include <objbase.h>
 #include <shellapi.h>
 #include <string>
@@ -45,17 +44,8 @@ int run_smoke_test() {
     return 1;
   }
 
-  // Verify all 18 embedded prompt templates render cleanly.
-  const std::array<templlm::core::templates::Binding, 6> bindings = {{
-      {"capabilities", "enabled"},
-      {"clock_context", "clock"},
-      {"utc_time", "2026-12-29T00:00:00Z"},
-      {"local_time", "2026-12-29T07:00:00+07:00"},
-      {"instruction", "task"},
-      {"files", "[]"},
-  }};
   for (const auto& tpl : templlm::core::templates::all()) {
-    auto rendered = templlm::core::templates::render(tpl, bindings);
+    auto rendered = templlm::core::templates::render(tpl, {});
     if (!rendered || rendered.value().find("{{") != std::string::npos) {
       write_stdout_line("SMOKE_TEST_FAIL: prompt template render failed");
       if (SUCCEEDED(hr_co))
@@ -98,7 +88,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
       const std::string arg = templlm::win32::wide_to_utf8(argv[i]);
       if (arg == "--version" || arg == "-v") {
         LocalFree(argv);
-        write_stdout_line("TempLLM " TEMPLLM_VERSION_STR);
+        write_stdout_line("LiveAgent " TEMPLLM_VERSION_STR);
         return 0;
       }
       if (arg == "--smoke-test") {
@@ -116,6 +106,6 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     LocalFree(argv);
   }
 
-  templlm::ui::TempLlmApp app;
+  templlm::ui::LiveAgentApp app;
   return app.run(instance, start_hidden);
 }

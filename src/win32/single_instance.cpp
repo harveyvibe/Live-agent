@@ -12,9 +12,9 @@ constexpr ULONGLONG kAfterKillMs = 2000; // for Windows to clean up after ending
 constexpr UINT kAnswerMs = 500;
 constexpr DWORD kPollMs = 50;
 
-// TEMPLLM_INSTANCE lets a development build run beside the installed app.
+// LIVE_AGENT_INSTANCE lets a development build run beside the installed app.
 const std::wstring& instance_suffix() {
-  static const std::wstring suffix = utf8_to_wide(get_env_utf8("TEMPLLM_INSTANCE"));
+  static const std::wstring suffix = utf8_to_wide(get_env_utf8("LIVE_AGENT_INSTANCE"));
   return suffix;
 }
 
@@ -86,7 +86,7 @@ std::vector<DWORD> copies_to_end() {
        more = Process32NextW(snapshot, &entry)) {
     DWORD theirs = 0;
     if (entry.th32ProcessID != GetCurrentProcessId() &&
-        lstrcmpiW(entry.szExeFile, L"TempLLM.exe") == 0 &&
+        lstrcmpiW(entry.szExeFile, L"LiveAgent.exe") == 0 &&
         ProcessIdToSessionId(entry.th32ProcessID, &theirs) && theirs == session) {
       pids.push_back(entry.th32ProcessID);
     }
@@ -103,19 +103,19 @@ SingleInstanceGuard::~SingleInstanceGuard() {
 }
 
 UINT SingleInstanceGuard::focus_message_id() {
-  static const UINT msg_id = RegisterWindowMessageW(L"TempLlmFocusExisting");
+  static const UINT msg_id = RegisterWindowMessageW(L"LiveAgentFocusExisting");
   return msg_id;
 }
 
 const wchar_t* SingleInstanceGuard::host_window_class() {
-  static const std::wstring name = L"TempLlmHostMessageWindow" + instance_suffix();
+  static const std::wstring name = L"LiveAgentHostMessageWindow" + instance_suffix();
   return name.c_str();
 }
 
 bool SingleInstanceGuard::try_lock() {
   if (mutex_ != nullptr)
     return true;
-  static const std::wstring name = L"Local\\TempLlmSingleInstanceMutex" + instance_suffix();
+  static const std::wstring name = L"Local\\LiveAgentSingleInstanceMutex" + instance_suffix();
   mutex_ = CreateMutexW(nullptr, FALSE, name.c_str());
   if (mutex_ == nullptr || GetLastError() != ERROR_ALREADY_EXISTS)
     return mutex_ != nullptr;

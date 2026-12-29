@@ -22,13 +22,12 @@ struct AntigravityOptions {
   std::vector<AntigravityAccount> accounts;
   std::filesystem::path workspace;
   bool web_search = false;
-  bool voice_mode = false;
   std::filesystem::path skills_dir;
   std::string voice_persona;
 };
 
-// Finds agy.exe and the accounts signed in on this machine. TEMPLLM_AGY overrides the executable;
-// a non-empty account_dir restricts the choice to that account.
+// Finds agy.exe and the accounts signed in on this machine. LIVE_AGENT_AGY overrides the
+// executable; a non-empty account_dir restricts the choice to that account.
 [[nodiscard]] AntigravityOptions discover_antigravity(const std::string& account_dir,
                                                       bool web_search);
 
@@ -39,7 +38,7 @@ struct AntigravityOptions {
                                                             const std::filesystem::path& skills_dir,
                                                             std::string voice_persona = {});
 
-// Default skills directory (%APPDATA%\TempLLM\skills).
+// Default skills directory (%APPDATA%\com.liveagent.app\skills).
 [[nodiscard]] std::filesystem::path default_skills_dir();
 
 // Chat through `agy acp`. The process stays alive between turns; a single ACP session is reused

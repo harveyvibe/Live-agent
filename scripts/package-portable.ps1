@@ -12,7 +12,7 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $distDir = Join-Path $repoRoot "dist"
 $stageDir = Join-Path $distDir "portable-stage"
-$zipPath = Join-Path $distDir "TempLLM-v$Version-win64-portable.zip"
+$zipPath = Join-Path $distDir "LiveAgent-v$Version-win64-portable.zip"
 
 if (Test-Path $stageDir) {
   Remove-Item $stageDir -Recurse -Force

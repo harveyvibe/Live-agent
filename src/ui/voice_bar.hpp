@@ -44,7 +44,7 @@ public:
 
   void apply_settings(const core::SettingsSnapshot& snapshot);
 
-  // Triggered by Ctrl+Shift+V or tray menu: opens & starts listening, or triggers instant barge-in
+  // Triggered by Ctrl+Alt+V or tray menu: opens & starts listening, or triggers instant barge-in
   // if already speaking/thinking.
   void open_or_barge_in();
 

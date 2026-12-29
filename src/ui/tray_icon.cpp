@@ -30,7 +30,7 @@ bool TrayIcon::create(HWND owner_hwnd, HICON icon) {
   nid_.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
   nid_.uCallbackMessage = kTrayCallbackMessage;
   nid_.hIcon = icon;
-  copy_wide_trunc(nid_.szTip, L"TempLLM — Local AI Assistant");
+  copy_wide_trunc(nid_.szTip, L"Live Agent — Voice Assistant");
 
   created_ = Shell_NotifyIconW(NIM_ADD, &nid_) != FALSE;
   return created_;
@@ -50,16 +50,13 @@ void TrayIcon::show_context_menu(bool autostart_enabled) const {
   if (!menu)
     return;
 
-  AppendMenuW(menu, MF_STRING, kTrayOpenPopup, L"Open Popup\tCtrl+Shift+Space");
-  AppendMenuW(menu, MF_STRING, kTrayVoiceChat, L"Voice Chat\tCtrl+Alt+V");
-  AppendMenuW(menu, MF_STRING, kTrayCaptureScreen, L"Capture Screen\tCtrl+Shift+I");
-  AppendMenuW(menu, MF_STRING, kTrayCaptureRegion, L"Capture Region\tCtrl+Shift+G");
+  AppendMenuW(menu, MF_STRING, kTrayVoiceChat, L"Voice Chat");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, kTraySettings, L"Settings...");
   AppendMenuW(menu, MF_STRING | (autostart_enabled ? MF_CHECKED : MF_UNCHECKED),
               kTrayToggleAutostart, L"Launch at Sign-in");
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
-  AppendMenuW(menu, MF_STRING, kTrayQuit, L"Quit TempLLM");
+  AppendMenuW(menu, MF_STRING, kTrayQuit, L"Quit Live Agent");
 
   POINT pt{};
   GetCursorPos(&pt);

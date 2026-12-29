@@ -20,7 +20,7 @@ namespace templlm::win32 {
 [[nodiscard]] std::wstring utf8_to_wide(std::string_view utf8);
 [[nodiscard]] std::string wide_to_utf8(std::wstring_view wide);
 
-// Returns %APPDATA%\com.templlm.app (creates parent directory on save, not on query).
+// Returns %APPDATA%\com.liveagent.app (creates parent directory on save, not on query).
 [[nodiscard]] std::filesystem::path app_config_dir();
 
 // Returns full path to the running executable.

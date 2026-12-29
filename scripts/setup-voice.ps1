@@ -85,7 +85,7 @@ function Download-ModelFile {
   try {
     $curlCmd = Get-Command curl.exe -ErrorAction SilentlyContinue
     if ($curlCmd) {
-      & $curlCmd.Source -L --fail --progress-bar -A "TempLLM-Voice-Setup/1.0" -o $partPath $Url
+      & $curlCmd.Source -L --fail --progress-bar -A "LiveAgent-Voice-Setup/1.0" -o $partPath $Url
       if ($LASTEXITCODE -ne 0) {
         throw "curl.exe failed with exit code $LASTEXITCODE"
       }
@@ -93,7 +93,7 @@ function Download-ModelFile {
       $prevProgress = $ProgressPreference
       $ProgressPreference = "SilentlyContinue"
       try {
-        Invoke-WebRequest -Uri $Url -OutFile $partPath -UseBasicParsing -Headers @{ "User-Agent" = "TempLLM-Voice-Setup/1.0" }
+        Invoke-WebRequest -Uri $Url -OutFile $partPath -UseBasicParsing -Headers @{ "User-Agent" = "LiveAgent-Voice-Setup/1.0" }
       } finally {
         $ProgressPreference = $prevProgress
       }
@@ -111,7 +111,7 @@ function Download-ModelFile {
   }
 }
 
-Write-Host "==> TempLLM Voice Sidecar Setup (CPU ONNX, torch-free)" -ForegroundColor Cyan
+Write-Host "==> LiveAgent Voice Sidecar Setup (CPU ONNX, torch-free)" -ForegroundColor Cyan
 Write-Host "    Repository : $RepoRoot"
 Write-Host "    Venv       : $VenvDir"
 Write-Host "    Models Dir : $ModelsDir"
@@ -216,10 +216,11 @@ Write-Host "Voice Sidecar setup complete!" -ForegroundColor Green
 Write-Host ""
 Write-Host "Next steps:" -ForegroundColor Cyan
 Write-Host "  1. Start the local Voice Sidecar:"
-Write-Host "     & `"$VenvPython`" `"$(Join-Path $VoiceDir 'server.py')`" --host 127.0.0.1 --port 8765 --models-dir `"$ModelsDir`""
+Write-Host "     & `"$VenvPython`" `"$(Join-Path $VoiceDir 'server.py')`" --host 127.0.0.1 --models-dir `"$ModelsDir`""
 Write-Host ""
 Write-Host "  2. Verify health in another PowerShell window:"
-Write-Host "     Invoke-RestMethod http://127.0.0.1:8765/health"
+$voicePort = if ($env:VOICE_PORT) { $env:VOICE_PORT } else { 31700 }
+Write-Host "     Invoke-RestMethod http://127.0.0.1:$voicePort/health"
 Write-Host ""
 Write-Host "  3. (Optional) Pre-download Kokoro models later:"
 Write-Host "     powershell -ExecutionPolicy Bypass -File scripts\setup-voice.ps1 -DownloadModels"

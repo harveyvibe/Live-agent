@@ -10,28 +10,12 @@
 namespace templlm::core::templates {
 
 enum class TemplateId {
-  Assistant,
-  RuntimeContext,
-  Clock,
-  SearchEnabled,
-  SearchDisabled,
-  SearchUnavailable,
-  AttachedFiles,
-  ToolLoop,
-  WebEvidence,
-  Freshness,
-  RetrievalNote,
   Ocr,
-  ExplainText,
-  ExplainImage,
-  Summarize,
-  Refine,
-  Research,
   Voice,
 };
 
 struct Template {
-  TemplateId id = TemplateId::Assistant;
+  TemplateId id = TemplateId::Voice;
   std::string_view name;
   std::string_view source;
 };
@@ -54,9 +38,6 @@ using Binding = std::pair<std::string_view, std::string_view>;
 // Normalizes CRLF to LF and omits only trailing newlines (preserving intentional
 // leading whitespace/blank lines used to separate sections).
 [[nodiscard]] std::string text(TemplateId id);
-
-// First line of runtime-context.md, used to identify and refresh the runtime message.
-[[nodiscard]] std::string_view runtime_marker();
 
 // Literal single-pass {{key}} substitution. Values containing {{...}} stay literal.
 [[nodiscard]] Result<std::string, RenderError> render(const Template& tpl,
