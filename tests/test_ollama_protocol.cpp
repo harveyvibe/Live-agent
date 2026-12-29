@@ -35,19 +35,19 @@ TEST_CASE("Ollama request builders produce expected JSON payloads") {
   CHECK(no_tools.at("stream").get<bool>() == true);
   CHECK(no_tools.at("think").get<bool>() == true);
   CHECK(no_tools.at("options").at("num_ctx").get<std::uint32_t>() == ollama::kChatContextTokens);
-  CHECK_FALSE(no_tools.contains("keep_alive"));
+  CHECK(no_tools.at("keep_alive") == "5m");
   CHECK_FALSE(no_tools.at("options").contains("num_predict"));
 
   auto limited = req;
   limited.context_tokens = 4096;
   limited.max_output_tokens = 220;
-  limited.keep_alive = "30m";
+  limited.keep_alive = "2m";
   limited.all_layers_on_gpu = true;
   const auto live = ollama::build_chat_request(limited, {});
   CHECK(live.at("options").at("num_ctx") == 4096u);
   CHECK(live.at("options").at("num_gpu") == 99);
   CHECK(live.at("options").at("num_predict") == 220u);
-  CHECK(live.at("keep_alive") == "30m");
+  CHECK(live.at("keep_alive") == "2m");
   CHECK(!no_tools.contains("tools"));
 
   const nlohmann::json tool_def = {{"type", "function"}};
@@ -57,6 +57,7 @@ TEST_CASE("Ollama request builders produce expected JSON payloads") {
 
   const OcrGenerationOptions opts{1024, 8192};
   const auto ocr = ollama::build_generate_ocr_request("glm-ocr:latest", "YWJj", opts);
+  CHECK(ocr.at("keep_alive") == "5m");
   CHECK(ocr.at("model").get<std::string>() == "glm-ocr:latest");
   CHECK(ocr.at("stream").get<bool>() == true);
   CHECK(ocr.at("images")[0].get<std::string>() == "YWJj");
@@ -66,6 +67,7 @@ TEST_CASE("Ollama request builders produce expected JSON payloads") {
   CHECK(!ocr.at("prompt").get<std::string>().empty());
 
   const auto preload = ollama::build_preload_request("gemma3:4b");
+  CHECK(preload.at("keep_alive") == "5m");
   CHECK(preload.at("model").get<std::string>() == "gemma3:4b");
   CHECK(preload.at("messages").is_array());
   CHECK(preload.at("messages").empty());

@@ -2,8 +2,160 @@
 
 #include "core/utf8.hpp"
 
+#include "win32/winhttp_client.hpp"
+
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#include <windows.h>
+
 namespace templlm::win32 {
 namespace {
+
+// Keep the original process handle so a separately started server is never stopped.
+class LocalServer {
+  using Clock = std::chrono::steady_clock;
+  std::mutex mutex_;
+  std::condition_variable changed_;
+  HANDLE process_ = nullptr;
+  unsigned active_ = 0;
+  Clock::time_point deadline_{};
+  bool exiting_ = false;
+  std::thread worker_;
+
+  static bool models_empty() {
+    WinHttpClient http;
+    core::HttpRequest request;
+    request.url = "http://127.0.0.1:11434/api/ps";
+    request.connect_timeout_ms = 500;
+    request.timeout_ms = 1000;
+    request.disable_proxy = true;
+    auto response = http.send(request, {});
+    if (!response || response.value().status_code != 200)
+      return false;
+    const auto doc = nlohmann::json::parse(response.value().body, nullptr, false);
+    return doc.contains("models") && doc["models"].is_array() && doc["models"].empty();
+  }
+
+  void monitor() {
+    std::unique_lock lock(mutex_);
+    while (!exiting_) {
+      if (!process_ || active_) {
+        changed_.wait(lock);
+        continue;
+      }
+      if (Clock::now() < deadline_) {
+        const auto until = deadline_;
+        changed_.wait_until(lock, until);
+        continue;
+      }
+      // Ollama may still be unloading weights, or another client may be using it.
+      if (WaitForSingleObject(process_, 0) == WAIT_TIMEOUT) {
+        if (!models_empty() || !TerminateProcess(process_, 0)) {
+          deadline_ = Clock::now() + std::chrono::seconds(2);
+          continue;
+        }
+        WaitForSingleObject(process_, 2000);
+      }
+      CloseHandle(process_);
+      process_ = nullptr;
+    }
+  }
+
+public:
+  ~LocalServer() {
+    {
+      std::lock_guard lock(mutex_);
+      exiting_ = true;
+      changed_.notify_one();
+    }
+    if (worker_.joinable())
+      worker_.join();
+    if (process_) {
+      if (WaitForSingleObject(process_, 0) == WAIT_TIMEOUT && models_empty())
+        TerminateProcess(process_, 0);
+      CloseHandle(process_);
+    }
+  }
+
+  void begin(core::HttpClient& http, const std::string& base,
+             const core::CancellationToken& cancel);
+
+  void finish() {
+    std::lock_guard lock(mutex_);
+    if (--active_ == 0) {
+      deadline_ = Clock::now() + std::chrono::minutes(5);
+      changed_.notify_one();
+    }
+  }
+};
+
+class LocalRequest {
+  LocalServer* server_ = nullptr;
+
+public:
+  LocalRequest(core::HttpClient& http, const std::string& base,
+               const core::CancellationToken& cancel) {
+    if ((base != "http://localhost:11434" && base != "http://127.0.0.1:11434") ||
+        !dynamic_cast<WinHttpClient*>(&http) || cancel.is_cancelled())
+      return;
+    static LocalServer server;
+    server_ = &server;
+    server_->begin(http, base, cancel);
+  }
+  LocalRequest(const LocalRequest&) = delete;
+  LocalRequest& operator=(const LocalRequest&) = delete;
+  ~LocalRequest() {
+    if (server_)
+      server_->finish();
+  }
+};
+
+void LocalServer::begin(core::HttpClient& http, const std::string& base,
+                        const core::CancellationToken& cancel) {
+  std::lock_guard lock(mutex_);
+  ++active_;
+  if (process_) {
+    if (WaitForSingleObject(process_, 0) == WAIT_TIMEOUT)
+      return;
+    CloseHandle(process_);
+    process_ = nullptr;
+  }
+  core::HttpRequest probe;
+  probe.method = "GET";
+  probe.url = base + "/api/version";
+  probe.connect_timeout_ms = 400;
+  probe.timeout_ms = 1000;
+  auto response = http.send(probe, cancel);
+  if (response ||
+      (response.error().kind != core::HttpError::Kind::Unavailable &&
+       response.error().kind != core::HttpError::Kind::Timeout) ||
+      cancel.is_cancelled())
+    return;
+
+  wchar_t local[MAX_PATH];
+  const auto size = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+  if (!size || size >= MAX_PATH)
+    return;
+  const auto exe = std::wstring(local) + L"\\Programs\\Ollama\\ollama.exe";
+  auto command = L"\"" + exe + L"\" serve";
+  STARTUPINFOW info{};
+  info.cb = sizeof(info);
+  PROCESS_INFORMATION process{};
+  if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW,
+                      nullptr, local, &info, &process))
+    return;
+  CloseHandle(process.hThread);
+  process_ = process.hProcess;
+  if (!worker_.joinable())
+    worker_ = std::thread(&LocalServer::monitor, this);
+  const auto deadline = GetTickCount64() + 10000;
+  while (!cancel.is_cancelled() && GetTickCount64() < deadline) {
+    if (WaitForSingleObject(process.hProcess, 150) != WAIT_TIMEOUT || http.send(probe, cancel))
+      break;
+  }
+}
 
 core::ProviderError map_http_error(const core::HttpError& err) {
   if (err.kind == core::HttpError::Kind::Cancelled) {
@@ -46,6 +198,7 @@ OllamaProvider::fetch_show_metadata(const std::string& model,
   req.body = nlohmann::json{{"model", model}}.dump();
   req.headers.emplace_back("Content-Type", "application/json");
 
+  LocalRequest activity(http_, base_url_, cancellation);
   auto res = http_.send(req, cancellation);
   if (!res) {
     return core::Result<nlohmann::json, core::ProviderError>::err(map_http_error(res.error()));
@@ -70,6 +223,7 @@ core::Result<std::vector<core::ModelInfo>, core::ProviderError> OllamaProvider::
   req.timeout_ms = 5000;
 
   core::CancellationToken cancel;
+  LocalRequest activity(http_, base_url_, cancel);
   auto res = http_.send(req, cancel);
   if (!res) {
     return core::Result<std::vector<core::ModelInfo>, core::ProviderError>::err(
@@ -112,6 +266,7 @@ OllamaProvider::prepare_model(const std::string& model, const core::Cancellation
   }
 
   // Best-effort check against /api/ps.
+  LocalRequest activity(http_, base_url_, cancellation);
   core::HttpRequest ps_req;
   ps_req.method = "GET";
   ps_req.url = endpoint("ps");
@@ -161,6 +316,7 @@ core::Result<core::ChatMessage, core::ProviderError> OllamaProvider::stream_chat
     const core::GenerationRequest& request, const core::CancellationToken& cancellation,
     const core::GenerationCallback& on_event, const std::vector<nlohmann::json>& tools) {
   auto span = trace_.span("answer_chat");
+  LocalRequest activity(http_, base_url_, cancellation);
   core::HttpRequest req;
   req.method = "POST";
   req.url = endpoint("chat");
@@ -264,6 +420,7 @@ OllamaProvider::stream_ocr(const std::string& model, const std::string& image_ba
                            const core::CancellationToken& cancellation,
                            const core::GenerationCallback& on_event) {
   auto span = trace_.span("ollama_ocr");
+  LocalRequest activity(http_, base_url_, cancellation);
   core::HttpRequest req;
   req.method = "POST";
   req.url = endpoint("generate");

@@ -9,6 +9,7 @@
 
 namespace templlm::core::ollama {
 namespace {
+constexpr char kKeepAlive[] = "5m";
 
 bool is_empty_fence_line(std::string_view line) {
   const std::string_view t = utf8::trim_ascii(line);
@@ -121,8 +122,7 @@ nlohmann::json build_chat_request(const GenerationRequest& request,
     body["options"]["temperature"] = *request.temperature;
   if (request.all_layers_on_gpu)
     body["options"]["num_gpu"] = 99; // more than any model has
-  if (!request.keep_alive.empty())
-    body["keep_alive"] = request.keep_alive;
+  body["keep_alive"] = request.keep_alive.empty() ? kKeepAlive : request.keep_alive;
   if (!tools.empty()) {
     body["tools"] = tools;
   }
@@ -133,6 +133,7 @@ nlohmann::json build_generate_ocr_request(const std::string& model, const std::s
                                           const OcrGenerationOptions& options) {
   return nlohmann::json{
       {"model", model},
+      {"keep_alive", kKeepAlive},
       {"prompt", templates::text(templates::TemplateId::Ocr)},
       {"images", nlohmann::json::array({image_base64})},
       {"stream", true},
@@ -148,6 +149,7 @@ nlohmann::json build_generate_ocr_request(const std::string& model, const std::s
 nlohmann::json build_preload_request(const std::string& model) {
   return nlohmann::json{
       {"model", model},
+      {"keep_alive", kKeepAlive},
       {"messages", nlohmann::json::array()},
       {"stream", false},
       {"options", {{"num_ctx", kChatContextTokens}}},
