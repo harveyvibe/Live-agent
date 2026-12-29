@@ -172,7 +172,7 @@ jobs:
       - name: Upload dist artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: snippet-release-v${{ steps.meta.outputs.version }}
+          name: templlm-release-v${{ steps.meta.outputs.version }}
           path: |
             dist/TempLLM-v${{ steps.meta.outputs.version }}-win64-portable.zip
             dist/TempLLM-v${{ steps.meta.outputs.version }}-win64-setup.exe

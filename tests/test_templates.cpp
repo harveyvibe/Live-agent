@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-using namespace snippet::core::templates;
+using namespace templlm::core::templates;
 
 namespace {
 

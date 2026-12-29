@@ -8,7 +8,7 @@
 #include <string>
 #include <string_view>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 // Concrete Ollama HTTP provider using any core::HttpClient (WinHttpClient in production,
 // mock client in tests).
@@ -54,4 +54,4 @@ private:
   core::TimingTrace trace_;
 };
 
-} // namespace snippet::win32
+} // namespace templlm::win32

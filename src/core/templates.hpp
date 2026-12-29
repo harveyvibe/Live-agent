@@ -7,7 +7,7 @@
 #include <string_view>
 #include <utility>
 
-namespace snippet::core::templates {
+namespace templlm::core::templates {
 
 enum class TemplateId {
   Assistant,
@@ -64,4 +64,4 @@ using Binding = std::pair<std::string_view, std::string_view>;
 [[nodiscard]] Result<std::string, RenderError> render(TemplateId id,
                                                       std::span<const Binding> values);
 
-} // namespace snippet::core::templates
+} // namespace templlm::core::templates

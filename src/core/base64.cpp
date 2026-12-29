@@ -2,7 +2,7 @@
 
 #include <array>
 
-namespace snippet::core::base64 {
+namespace templlm::core::base64 {
 namespace {
 
 constexpr std::string_view kAlphabet =
@@ -98,4 +98,4 @@ Result<std::vector<std::uint8_t>> decode(std::string_view encoded) {
   return Result<std::vector<std::uint8_t>>::ok(std::move(out));
 }
 
-} // namespace snippet::core::base64
+} // namespace templlm::core::base64

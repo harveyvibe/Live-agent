@@ -6,7 +6,7 @@
 #include <mutex>
 #include <vector>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 namespace {
 
 struct Snapshot {
@@ -178,4 +178,4 @@ core::Result<void> replace_selection(std::uint64_t id, std::string_view utf8_tex
   return core::Result<void>::ok();
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

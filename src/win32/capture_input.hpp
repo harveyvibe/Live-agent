@@ -6,7 +6,7 @@
 
 #include "win32/screen_capture.hpp"
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 // Adapts a captured screenshot to the selected chat model:
 // - Vision models receive the image directly (plus OCR text if ocr_assistance is enabled).
@@ -16,4 +16,4 @@ prepare_capture_input(core::LlmProvider& provider, core::GenerationRequest& requ
                       const CapturedImage& image, const core::AppConfig& config,
                       const core::CancellationToken& cancellation);
 
-} // namespace snippet::win32
+} // namespace templlm::win32

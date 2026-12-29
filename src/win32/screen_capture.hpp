@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 inline constexpr std::uint32_t kMaxImageEdge = 1920;
 inline constexpr std::uint32_t kMinRegionEdge = 24;
@@ -54,7 +54,7 @@ private:
   bool ok_ = false;
 };
 
-// Pure geometry + pixel helpers (also directly tested in snippet_win32_tests).
+// Pure geometry + pixel helpers (also directly tested in templlm_win32_tests).
 [[nodiscard]] std::pair<std::uint32_t, std::uint32_t>
 compute_scaled_dimensions(std::uint32_t width, std::uint32_t height, std::uint32_t max_edge);
 
@@ -73,4 +73,4 @@ compute_scaled_dimensions(std::uint32_t width, std::uint32_t height, std::uint32
 [[nodiscard]] core::Result<CapturedImage> crop_region(const MonitorSnapshot& snapshot,
                                                       const NormalizedRegion& region);
 
-} // namespace snippet::win32
+} // namespace templlm::win32

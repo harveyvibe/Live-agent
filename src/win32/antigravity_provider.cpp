@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <fstream>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 namespace {
 
 using core::ProviderError;
@@ -504,4 +504,4 @@ core::Result<void, ProviderError> AntigravityProvider::stream_ocr(const std::str
   return Status::err(failed("Ollama OCR needs the Ollama backend."));
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

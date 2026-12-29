@@ -2,7 +2,7 @@
 
 #include <optional>
 
-namespace snippet::core {
+namespace templlm::core {
 
 struct ScreenRect {
   int x = 0;
@@ -38,4 +38,4 @@ struct PopupPositionInput {
 // logical gap/inset values are scaled by scale_factor.
 [[nodiscard]] std::optional<ScreenPoint> compute_popup_position(const PopupPositionInput& input);
 
-} // namespace snippet::core
+} // namespace templlm::core

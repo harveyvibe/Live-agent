@@ -36,7 +36,7 @@ void write_stdout_line(std::string_view line) {
 
 int run_smoke_test() {
   const HRESULT hr_co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-  snippet::win32::GdiPlusSession gdi;
+  templlm::win32::GdiPlusSession gdi;
   if (!gdi.ok()) {
     write_stdout_line("SMOKE_TEST_FAIL: GDI+ init failed");
     if (SUCCEEDED(hr_co))
@@ -45,7 +45,7 @@ int run_smoke_test() {
   }
 
   // Verify all 18 embedded prompt templates render cleanly.
-  const std::array<snippet::core::templates::Binding, 6> bindings = {{
+  const std::array<templlm::core::templates::Binding, 6> bindings = {{
       {"capabilities", "enabled"},
       {"clock_context", "clock"},
       {"utc_time", "2026-12-29T00:00:00Z"},
@@ -53,8 +53,8 @@ int run_smoke_test() {
       {"instruction", "task"},
       {"files", "[]"},
   }};
-  for (const auto& tpl : snippet::core::templates::all()) {
-    auto rendered = snippet::core::templates::render(tpl, bindings);
+  for (const auto& tpl : templlm::core::templates::all()) {
+    auto rendered = templlm::core::templates::render(tpl, bindings);
     if (!rendered || rendered.value().find("{{") != std::string::npos) {
       write_stdout_line("SMOKE_TEST_FAIL: prompt template render failed");
       if (SUCCEEDED(hr_co))
@@ -64,7 +64,7 @@ int run_smoke_test() {
   }
 
   // Verify default AppConfig and all default shortcuts normalize cleanly.
-  snippet::core::AppConfig defaults;
+  templlm::core::AppConfig defaults;
   if (!defaults.normalized()) {
     write_stdout_line("SMOKE_TEST_FAIL: default AppConfig invalid");
     if (SUCCEEDED(hr_co))
@@ -73,7 +73,7 @@ int run_smoke_test() {
   }
 
   // Verify WinHTTP session can open/close cleanly.
-  if (!snippet::win32::WinHttpClient::verify_session_available()) {
+  if (!templlm::win32::WinHttpClient::verify_session_available()) {
     write_stdout_line("SMOKE_TEST_FAIL: WinHTTP session unavailable");
     if (SUCCEEDED(hr_co))
       CoUninitialize();
@@ -94,10 +94,10 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
   LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
   if (argv != nullptr) {
     for (int i = 1; i < argc; ++i) {
-      const std::string arg = snippet::win32::wide_to_utf8(argv[i]);
+      const std::string arg = templlm::win32::wide_to_utf8(argv[i]);
       if (arg == "--version" || arg == "-v") {
         LocalFree(argv);
-        write_stdout_line("TempLLM " SNIPPET_VERSION_STR);
+        write_stdout_line("TempLLM " TEMPLLM_VERSION_STR);
         return 0;
       }
       if (arg == "--smoke-test") {
@@ -111,6 +111,6 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE, LPSTR, int) {
     LocalFree(argv);
   }
 
-  snippet::ui::SnippetApp app;
+  templlm::ui::TempLlmApp app;
   return app.run(instance, start_hidden);
 }

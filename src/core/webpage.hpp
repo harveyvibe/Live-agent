@@ -11,7 +11,7 @@
 #include <string_view>
 #include <vector>
 
-namespace snippet::core::webpage {
+namespace templlm::core::webpage {
 
 inline constexpr std::size_t kMaxBodyBytes = 2 * 1024 * 1024;
 inline constexpr std::size_t kMaxContentBytes = 6000;
@@ -45,4 +45,4 @@ validate_addresses(const std::vector<std::string>& resolved_ips);
 
 void to_json(nlohmann::json& j, const Webpage& page);
 
-} // namespace snippet::core::webpage
+} // namespace templlm::core::webpage

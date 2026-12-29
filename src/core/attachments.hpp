@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace snippet::core {
+namespace templlm::core {
 
 inline constexpr std::size_t kMaxAttachmentFileBytes = 512 * 1024;
 inline constexpr std::size_t kMaxAttachmentTotalBytes = 2 * 1024 * 1024;
@@ -61,4 +61,4 @@ private:
 void to_json(nlohmann::json& j, const AttachmentInfo& info);
 void to_json(nlohmann::json& j, const FileExcerpt& excerpt);
 
-} // namespace snippet::core
+} // namespace templlm::core

@@ -14,16 +14,16 @@
 
 #include "resource.h"
 
-namespace snippet::ui {
+namespace templlm::ui {
 namespace {
 
-constexpr const wchar_t* kHostClass = L"SnippetHostMessageWindow";
+constexpr const wchar_t* kHostClass = L"TempLlmHostMessageWindow";
 
 } // namespace
 
-SnippetApp::SnippetApp() = default;
+TempLlmApp::TempLlmApp() = default;
 
-SnippetApp::~SnippetApp() {
+TempLlmApp::~TempLlmApp() {
   hotkeys_.unregister_all();
   tray_.destroy();
   voice_bar_.reset();
@@ -34,19 +34,19 @@ SnippetApp::~SnippetApp() {
   }
 }
 
-LRESULT CALLBACK SnippetApp::host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+LRESULT CALLBACK TempLlmApp::host_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   if (msg == WM_NCCREATE) {
     const auto* cs = reinterpret_cast<CREATESTRUCTW*>(lp);
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
     return TRUE;
   }
-  auto* self = reinterpret_cast<SnippetApp*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  auto* self = reinterpret_cast<TempLlmApp*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
   if (!self)
     return DefWindowProcW(hwnd, msg, wp, lp);
   return self->handle_host_message(msg, wp, lp);
 }
 
-LRESULT SnippetApp::handle_host_message(UINT msg, WPARAM wp, LPARAM lp) {
+LRESULT TempLlmApp::handle_host_message(UINT msg, WPARAM wp, LPARAM lp) {
   if (focus_msg_ != 0 && msg == focus_msg_) {
     if (popup_ && IsWindowVisible(popup_->hwnd())) {
       ShowWindow(popup_->hwnd(), SW_SHOW);
@@ -113,7 +113,7 @@ LRESULT SnippetApp::handle_host_message(UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(host_hwnd_, msg, wp, lp);
 }
 
-void SnippetApp::handle_hotkey(int hotkey_id) {
+void TempLlmApp::handle_hotkey(int hotkey_id) {
   switch (hotkey_id) {
   case win32::kHotkeyOpenPopup:
     open_popup_capture(std::nullopt);
@@ -141,7 +141,7 @@ void SnippetApp::handle_hotkey(int hotkey_id) {
   }
 }
 
-void SnippetApp::open_popup_capture(std::optional<core::QuickAction> auto_action) {
+void TempLlmApp::open_popup_capture(std::optional<core::QuickAction> auto_action) {
   std::optional<win32::CapturedSelection> sel;
   if (auto target = win32::capture_target(popup_ ? popup_->hwnd() : nullptr)) {
     auto cap = auto_action.has_value() ? win32::capture_for_action(target.value())
@@ -155,13 +155,13 @@ void SnippetApp::open_popup_capture(std::optional<core::QuickAction> auto_action
   }
 }
 
-void SnippetApp::open_voice_chat_flow() {
+void TempLlmApp::open_voice_chat_flow() {
   if (voice_bar_) {
     voice_bar_->open_or_barge_in();
   }
 }
 
-void SnippetApp::capture_screen_flow() {
+void TempLlmApp::capture_screen_flow() {
   if (popup_ && IsWindowVisible(popup_->hwnd())) {
     ShowWindow(popup_->hwnd(), SW_HIDE);
     Sleep(80);
@@ -177,7 +177,7 @@ void SnippetApp::capture_screen_flow() {
   }
 }
 
-void SnippetApp::capture_region_flow() {
+void TempLlmApp::capture_region_flow() {
   if (popup_ && IsWindowVisible(popup_->hwnd())) {
     ShowWindow(popup_->hwnd(), SW_HIDE);
     Sleep(80);
@@ -204,7 +204,7 @@ void SnippetApp::capture_region_flow() {
   }
 }
 
-void SnippetApp::attach_window_flow() {
+void TempLlmApp::attach_window_flow() {
   if (!popup_)
     return;
   const auto theme =
@@ -220,7 +220,7 @@ void SnippetApp::attach_window_flow() {
   popup_->attach_image(std::move(cap.value()), choice->title);
 }
 
-void SnippetApp::open_settings() {
+void TempLlmApp::open_settings() {
   if (!store_ || !popup_)
     return;
   const HWND owner = IsWindowVisible(popup_->hwnd()) ? popup_->hwnd() : nullptr;
@@ -236,14 +236,14 @@ void SnippetApp::open_settings() {
   });
 }
 
-void SnippetApp::reload_hotkeys() {
+void TempLlmApp::reload_hotkeys() {
   auto res = hotkeys_.apply(host_hwnd_, settings_.config.shortcuts);
   if (res && !res.value().empty() && popup_) {
     popup_->show_notice(res.value().front());
   }
 }
 
-int SnippetApp::run(HINSTANCE instance, bool start_hidden) {
+int TempLlmApp::run(HINSTANCE instance, bool start_hidden) {
   if (!instance_guard_.is_primary()) {
     instance_guard_.notify_existing();
     return 0;
@@ -278,7 +278,7 @@ int SnippetApp::run(HINSTANCE instance, bool start_hidden) {
 
   // Use a hidden top-level tool window (not HWND_MESSAGE) so broadcast messages such as
   // SingleInstanceGuard focus notifications and TaskbarCreated are delivered reliably.
-  host_hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kHostClass, L"SnippetHost",
+  host_hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kHostClass, L"TempLlmHost",
                                WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance, this);
   if (!host_hwnd_)
     return 1;
@@ -322,4 +322,4 @@ int SnippetApp::run(HINSTANCE instance, bool start_hidden) {
   return static_cast<int>(msg.wParam);
 }
 
-} // namespace snippet::ui
+} // namespace templlm::ui

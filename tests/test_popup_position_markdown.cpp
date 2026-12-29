@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-using namespace snippet::core;
+using namespace templlm::core;
 
 namespace {
 
@@ -209,7 +209,7 @@ TEST_CASE("format_reply_for_copy appends Sources when present") {
 TEST_CASE("TimingTrace writes valid single-line JSONL with Ollama metrics and no private text") {
   const auto unique = std::chrono::steady_clock::now().time_since_epoch().count();
   TempFileGuard guard{std::filesystem::temp_directory_path() /
-                      ("snippet_timing_test_" + std::to_string(unique) + ".jsonl")};
+                      ("templlm_timing_test_" + std::to_string(unique) + ".jsonl")};
 
   {
     TimingTrace trace(guard.path.string(), "req-42", "llama3:latest");

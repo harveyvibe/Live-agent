@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 struct WindowChoice {
   HWND hwnd = nullptr;
@@ -19,11 +19,11 @@ struct WindowChoice {
   bool minimized = false;
 };
 
-// Enumerates titled top-level application windows, excluding Snippet itself and cloaked windows.
+// Enumerates titled top-level application windows, excluding TempLLM itself and cloaked windows.
 [[nodiscard]] std::vector<WindowChoice> list_context_windows();
 
 // Captures one snapshot of the chosen window (rechecking HWND and PID).
 // Minimized windows briefly restore without activation and return to minimized via an RAII guard.
 [[nodiscard]] core::Result<CapturedImage> capture_context_window(HWND hwnd, DWORD expected_pid);
 
-} // namespace snippet::win32
+} // namespace templlm::win32

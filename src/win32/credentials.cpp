@@ -7,12 +7,12 @@
 #include <vector>
 #include <wincred.h>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 namespace {
 
-constexpr const wchar_t* kTargetName = L"Snippet/You.com";
-constexpr const wchar_t* kVoiceTargetName = L"Snippet/VoiceApiKey";
-constexpr const wchar_t* kOpenAiTargetName = L"Snippet/OpenAiApiKey";
+constexpr const wchar_t* kTargetName = L"TempLLM/You.com";
+constexpr const wchar_t* kVoiceTargetName = L"TempLLM/VoiceApiKey";
+constexpr const wchar_t* kOpenAiTargetName = L"TempLLM/OpenAiApiKey";
 
 core::Result<std::optional<std::string>> read_cred_key(const wchar_t* target_name,
                                                        const char* label) {
@@ -98,4 +98,4 @@ core::Result<void> write_openai_api_key(const std::optional<std::string>& raw_ke
   return write_cred_key(kOpenAiTargetName, "OpenAI-compatible API key", raw_key);
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

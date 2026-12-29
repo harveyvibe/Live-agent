@@ -7,7 +7,7 @@
 #include <memory>
 #include <mutex>
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 
 class SettingsStore {
 public:
@@ -33,4 +33,4 @@ private:
   core::AppConfig config_;
 };
 
-} // namespace snippet::win32
+} // namespace templlm::win32

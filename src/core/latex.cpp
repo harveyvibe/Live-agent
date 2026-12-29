@@ -6,7 +6,7 @@
 #include <cctype>
 #include <unordered_map>
 
-namespace snippet::core {
+namespace templlm::core {
 namespace {
 
 constexpr int kMaxRecursionDepth = 32;
@@ -1072,4 +1072,4 @@ std::string latex_to_plain_text(std::string_view latex) {
   return math_to_plain_text(parse_latex(latex));
 }
 
-} // namespace snippet::core
+} // namespace templlm::core

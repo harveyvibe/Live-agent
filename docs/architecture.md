@@ -1,6 +1,6 @@
 # Architecture
 
-TempLLM is a native C++20 Windows rewrite of [zavayu/snippet](https://github.com/zavayu/snippet). It removes Node.js, WebView2, and Rust runtime dependencies in favor of a three-layer architecture backed by CMake, CTest (`doctest`), and native Win32 APIs.
+TempLLM is a native C++20 Windows desktop AI assistant. It removes Node.js, WebView2, and Rust runtime dependencies in favor of a three-layer architecture backed by CMake, CTest (`doctest`), and native Win32 APIs.
 
 ---
 
@@ -9,10 +9,10 @@ TempLLM is a native C++20 Windows rewrite of [zavayu/snippet](https://github.com
 ```mermaid
 flowchart TD
   exe["TempLLM.exe (WIN32 Executable)"]
-  ui["snippet_ui (src/ui/ + src/main.cpp)"]
-  win32["snippet_win32 (Static Library)"]
-  core["snippet_core (Static Library)"]
-  prompts["embedded_prompts.hpp (17 prompts/*.md)"]
+  ui["templlm_ui (src/ui/ + src/main.cpp)"]
+  win32["templlm_win32 (Static Library)"]
+  core["templlm_core (Static Library)"]
+  prompts["embedded_prompts.hpp (18 prompts/*.md)"]
 
   ollama["Ollama Server (HTTP/NDJSON)"]
   you["You.com (MCP / REST Search)"]
@@ -30,13 +30,13 @@ flowchart TD
   core --> web
 ```
 
-> **Note on CMake targets:** In `CMakeLists.txt`, `snippet_core` and `snippet_win32` are static libraries. The UI layer (`src/ui/*.cpp`, `src/main.cpp`, and `src/resources/snippet.rc`) is compiled directly into the `snippet` (`TempLLM.exe`) executable target and links against `snippet_win32`, which publicly links `snippet_core`. The build explicitly targets Windows only (`if(NOT WIN32) message(FATAL_ERROR ...)`).
+> **Note on CMake targets:** In `CMakeLists.txt`, `templlm_core` and `templlm_win32` are static libraries. The UI layer (`src/ui/*.cpp`, `src/main.cpp`, and `src/resources/templlm.rc`) is compiled directly into the `templlm` (`TempLLM.exe`) executable target and links against `templlm_win32`, which publicly links `templlm_core`. The build explicitly targets Windows only (`if(NOT WIN32) message(FATAL_ERROR ...)`).
 
 ---
 
 ## Module Breakdown
 
-### 1. Core Layer — `snippet_core` (`src/core/`)
+### 1. Core Layer — `templlm_core` (`src/core/`)
 
 Pure C++20 domain logic separated from Win32 UI/OS adapters for clean testability with `doctest`.
 
@@ -49,7 +49,7 @@ Pure C++20 domain logic separated from Win32 UI/OS adapters for clean testabilit
 | `url.*` | Strict HTTP/HTTPS URL parsing, query encoding, relative URL resolution, public IPv4/IPv6 checks |
 | `templates.*` | Prompt template renderer consuming generated `embedded_prompts.hpp` (from 17 files under `prompts/`) |
 | `appearance.*` | Theme/appearance configuration parsing and normalization |
-| `settings.*` | `AppConfig`, `ShortcutConfig`, `SettingsSnapshot`, `SNIPPET_OLLAMA_MODEL` override, API key validation |
+| `settings.*` | `AppConfig`, `ShortcutConfig`, `SettingsSnapshot`, `TEMPLLM_OLLAMA_MODEL` override, API key validation |
 | `prompt.*` | Prompt builder for Quick Actions (`Explain`, `Summarize`, `Refine`), `Custom`, and `Research`; clock and web-search runtime context |
 | `attachments.*` | Bounded text file store (`5` files max, `512 KiB`/file, `2 MiB` total, `6000`-byte excerpts, `120` lines/read) |
 | `conversation.*` | Turn-tracked conversation state (`24` turns / `24000` bytes context limit) with atomic begin/ground/finish semantics |
@@ -61,15 +61,15 @@ Pure C++20 domain logic separated from Win32 UI/OS adapters for clean testabilit
 | `popup_position.*` | Monitor-aware popup window placement logic |
 | `markdown.*` | Lightweight Markdown AST/block parser for UI rendering |
 
-### 2. Platform Layer — `snippet_win32` (`src/win32/`)
+### 2. Platform Layer — `templlm_win32` (`src/win32/`)
 
-Native Windows adapters implementing `snippet_core` abstractions and OS integrations.
+Native Windows adapters implementing `templlm_core` abstractions and OS integrations.
 
 | Module | Responsibility |
 | --- | --- |
 | `win_utils.*` | Wide/UTF-8 conversion, config directory resolution (`app_config_dir()`), env lookup |
 | `winhttp_client.*` | Concrete `core::HttpClient` over WinHTTP with handle-closing cancellation, streaming chunks, proxy/redirect control, and Winsock2 DNS resolution |
-| `credentials.*` | Windows Credential Manager storage for `Snippet/You.com` with `SecureZeroMemory` wipe |
+| `credentials.*` | Windows Credential Manager storage for `TempLLM/You.com`, `TempLLM/OpenAiApiKey`, and `TempLLM/VoiceApiKey` with `SecureZeroMemory` wipe |
 | `settings_store.*` | Thread-safe `settings.json` loader and atomic writer (`tmp` file + flush + `MoveFileExW`) |
 | `autostart.*` | Optional sign-in startup registration |
 | `single_instance.*` | Single running instance guard |
@@ -81,7 +81,7 @@ Native Windows adapters implementing `snippet_core` abstractions and OS integrat
 | `windows_ocr.*` | Native Windows OCR engine bridge |
 | `ollama_provider.*` | Concrete `core::LlmProvider` backed by `WinHttpClient` and `ollama_protocol` |
 
-### 3. UI Layer — `snippet_ui` (`src/ui/`, `src/main.cpp`, `src/resources/` -> `TempLLM.exe`)
+### 3. UI Layer — `templlm_ui` (`src/ui/`, `src/main.cpp`, `src/resources/` -> `TempLLM.exe`)
 
 | Module | Responsibility |
 | --- | --- |
@@ -94,7 +94,7 @@ Native Windows adapters implementing `snippet_core` abstractions and OS integrat
 | `popup_window.*` | Main popup UI with streaming output, follow-ups, attachments, and sources |
 | `app.*` | Application controller coordinating UI, hotkeys, captures, settings, and agent runs |
 | `main.cpp` | `WinMain` entry point, CLI flags (`--version`, `--smoke-test`), single-instance handoff |
-| `src/resources/` | Application icon (`snippet.ico`), manifest (`snippet.manifest`), version/resource script (`snippet.rc`) |
+| `src/resources/` | Application icon (`templlm.ico`), manifest (`templlm.manifest`), version/resource script (`templlm.rc`) |
 
 ---
 
@@ -113,7 +113,7 @@ Native Windows adapters implementing `snippet_core` abstractions and OS integrat
 
 ### Credential Handling (`credentials.*`, `settings_store.*`, `settings.*`)
 - The optional You.com API key is validated to contain only printable ASCII characters with no whitespace or control characters (max `4096` bytes).
-- Keys are stored solely in Windows Credential Manager under generic target `Snippet/You.com` (`CRED_PERSIST_LOCAL_MACHINE`).
+- Keys are stored solely in Windows Credential Manager under generic targets `TempLLM/You.com`, `TempLLM/OpenAiApiKey`, and `TempLLM/VoiceApiKey` (`CRED_PERSIST_LOCAL_MACHINE`).
 - Keys are never written to `settings.json` or logs; any legacy `apiKey` JSON fields are ignored during deserialization.
 - Temporary plaintext key buffers are cleared with `SecureZeroMemory` immediately after `CredWriteW`.
 - `settings.json` writes go to a `.tmp` file, flush, and replace the destination atomically via `MoveFileExW(..., MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`.

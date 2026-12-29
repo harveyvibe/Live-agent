@@ -19,7 +19,7 @@
 // Must be included after <objidl.h> when WIN32_LEAN_AND_MEAN is defined.
 #include <gdiplus.h>
 
-namespace snippet::ui {
+namespace templlm::ui {
 namespace {
 
 constexpr const wchar_t* kVoiceBarClass = L"TempLLMVoiceBarClass";
@@ -502,6 +502,7 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     auto audio_queue = std::make_shared<BoundedQueue<std::vector<std::uint8_t>>>(3);
     std::mutex tts_err_mutex;
     std::string tts_error;
+    std::atomic<bool> played_any_audio{false};
 
     turn_cancel.on_cancel([this, sentence_queue, audio_queue]() {
       sentence_queue->close(true);
@@ -517,6 +518,20 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
       while (!turn_cancel.is_cancelled() && sentence_queue->pop(sentence)) {
         auto synth =
             core::voice::synthesize_speech(tts_http, vcfg, sentence, voice_api_key, turn_cancel);
+        if (turn_cancel.is_cancelled())
+          break;
+        // If local sidecar exited mid-session, restart it once and retry this chunk transparently.
+        if (!synth && vcfg.auto_start_sidecar && uses_local_tts && !session_cancel.is_cancelled()) {
+          win32::VoiceSidecarOptions retry_opts;
+          retry_opts.base_url = vcfg.tts_base_url;
+          retry_opts.python_path = vcfg.python_path;
+          if (uses_local_stt)
+            retry_opts.preload_stt = vcfg.stt_model;
+          if (sidecar_.ensure_running(retry_opts, turn_cancel, {})) {
+            synth = core::voice::synthesize_speech(tts_http, vcfg, sentence, voice_api_key,
+                                                   turn_cancel);
+          }
+        }
         if (turn_cancel.is_cancelled())
           break;
         if (!synth) {
@@ -537,6 +552,10 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
       std::vector<std::uint8_t> wav;
       bool barge_started = false;
       while (!turn_cancel.is_cancelled() && audio_queue->pop(wav)) {
+        if (wav.size() <= 44) {
+          continue; // Header-only silent WAV (e.g. skipped unpronounceable chunk).
+        }
+        played_any_audio.store(true, std::memory_order_release);
         update_ui_state(VoiceBarState::Speaking, "Đang nói...");
         if (vcfg.voice_barge_in && !barge_started) {
           barge_started = true;
@@ -668,10 +687,19 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
       std::lock_guard lock(tts_err_mutex);
       tts_err_copy = tts_error;
     }
-    if (!tts_err_copy.empty()) {
+    if (!tts_err_copy.empty() && !played_any_audio.load(std::memory_order_acquire)) {
       update_ui_state(VoiceBarState::Error, tts_err_copy);
       paused_.store(true, std::memory_order_release);
       continue;
+    }
+
+    // Brief cancellable cooldown after speaker playback so tail echo does not re-trigger VAD.
+    if (played_any_audio.load(std::memory_order_acquire)) {
+      for (int i = 0;
+           i < 10 && !session_cancel.is_cancelled() && !paused_.load(std::memory_order_acquire);
+           ++i) {
+        Sleep(25);
+      }
     }
 
     // Commit turn to bounded in-RAM incognito history.
@@ -986,4 +1014,4 @@ LRESULT VoiceBar::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
   return DefWindowProcW(hwnd_, msg, wp, lp);
 }
 
-} // namespace snippet::ui
+} // namespace templlm::ui

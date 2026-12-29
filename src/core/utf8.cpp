@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cctype>
 
-namespace snippet::core::utf8 {
+namespace templlm::core::utf8 {
 
 std::optional<char32_t> next_codepoint(std::string_view input, std::size_t& index) {
   if (index >= input.size()) {
@@ -183,4 +183,4 @@ std::size_t count_lines_inclusive(std::string_view input) {
   return lines;
 }
 
-} // namespace snippet::core::utf8
+} // namespace templlm::core::utf8

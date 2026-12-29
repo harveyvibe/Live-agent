@@ -11,7 +11,7 @@
 #include <string>
 #include <string_view>
 
-namespace snippet::core {
+namespace templlm::core {
 
 inline constexpr std::string_view kDefaultOllamaBaseUrl = "http://localhost:11434";
 inline constexpr std::string_view kDefaultOpenAiBaseUrl = "https://api.openai.com/v1";
@@ -23,7 +23,7 @@ inline constexpr std::uint32_t kMaxOcrNumPredict = 8192;
 inline constexpr std::uint32_t kMinOcrNumCtx = 4096;
 inline constexpr std::uint32_t kMaxOcrNumCtx = 32768;
 inline constexpr std::string_view kDefaultAntigravityModel = "gemini-helium-medium";
-inline constexpr std::string_view kModelOverrideEnv = "SNIPPET_OLLAMA_MODEL";
+inline constexpr std::string_view kModelOverrideEnv = "TEMPLLM_OLLAMA_MODEL";
 
 // Platform-independent modifier flags (aligned with Win32 MOD_* bits).
 enum ShortcutModifier : std::uint32_t {
@@ -114,4 +114,4 @@ void from_json(const nlohmann::json& j, ShortcutConfig& s);
 void to_json(nlohmann::json& j, const AppConfig& c);
 void from_json(const nlohmann::json& j, AppConfig& c);
 
-} // namespace snippet::core
+} // namespace templlm::core

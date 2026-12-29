@@ -14,7 +14,7 @@
 #define DWMWA_BORDER_COLOR 34
 #endif
 
-namespace snippet::ui {
+namespace templlm::ui {
 namespace {
 
 std::wstring ui_font_face(core::UiFont font) {
@@ -298,4 +298,4 @@ void apply_window_dwm_style(HWND hwnd, bool is_dark, bool rounded, COLORREF bord
   }
 }
 
-} // namespace snippet::ui
+} // namespace templlm::ui

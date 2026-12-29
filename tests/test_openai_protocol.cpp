@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-using namespace snippet::core;
+using namespace templlm::core;
 
 TEST_CASE("openai::normalize_base_url trims whitespace, trailing slashes, and validates scheme") {
   const auto ok = openai::normalize_base_url("  http://127.0.0.1:9000/v1/// ");

@@ -10,7 +10,7 @@
 #define PW_RENDERFULLCONTENT 0x00000002
 #endif
 
-namespace snippet::win32 {
+namespace templlm::win32 {
 namespace {
 
 bool is_cloaked_window(HWND hwnd) {
@@ -180,4 +180,4 @@ core::Result<CapturedImage> capture_context_window(HWND hwnd, DWORD expected_pid
   return finalize_captured_image(img);
 }
 
-} // namespace snippet::win32
+} // namespace templlm::win32

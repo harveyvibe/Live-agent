@@ -4,7 +4,7 @@
 #include <cstring>
 #include <string_view>
 
-namespace snippet::ui {
+namespace templlm::ui {
 namespace {
 
 template <std::size_t N> void copy_wide_trunc(wchar_t (&dst)[N], std::wstring_view src) {
@@ -69,4 +69,4 @@ void TrayIcon::show_context_menu(bool autostart_enabled) const {
   DestroyMenu(menu);
 }
 
-} // namespace snippet::ui
+} // namespace templlm::ui

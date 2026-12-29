@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace snippet::core {
+namespace templlm::core {
 
 class TimingTrace {
 public:
@@ -57,4 +57,4 @@ private:
   std::shared_ptr<State> state_;
 };
 
-} // namespace snippet::core
+} // namespace templlm::core

@@ -4,7 +4,7 @@
 #include <utility>
 #include <variant>
 
-namespace snippet::core {
+namespace templlm::core {
 
 template <typename T, typename E = std::string> class Result {
 public:
@@ -50,4 +50,4 @@ private:
   E error_;
 };
 
-} // namespace snippet::core
+} // namespace templlm::core

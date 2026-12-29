@@ -5,7 +5,7 @@
 #include <string_view>
 #include <vector>
 
-namespace snippet::core {
+namespace templlm::core {
 
 enum class MathNodeKind {
   Text,
@@ -64,4 +64,4 @@ struct MathNode {
 // Convenience: parses LaTeX and returns its clean Unicode plain-text projection.
 [[nodiscard]] std::string latex_to_plain_text(std::string_view latex);
 
-} // namespace snippet::core
+} // namespace templlm::core

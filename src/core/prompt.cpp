@@ -8,7 +8,7 @@
 #include <cstdio>
 #include <ctime>
 
-namespace snippet::core {
+namespace templlm::core {
 namespace {
 
 std::tm to_utc_tm(std::time_t t) {
@@ -322,4 +322,4 @@ void from_json(const nlohmann::json& j, ChatMessage& m) {
   }
 }
 
-} // namespace snippet::core
+} // namespace templlm::core

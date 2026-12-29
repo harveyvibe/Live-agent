@@ -6,7 +6,7 @@
 #include <deque>
 #include <unordered_set>
 
-namespace snippet::core::openai {
+namespace templlm::core::openai {
 namespace {
 
 std::string extract_error_message(const nlohmann::json& doc) {
@@ -424,4 +424,4 @@ ProviderError map_http_status_error(int status_code, std::string_view body) {
                                        ").");
 }
 
-} // namespace snippet::core::openai
+} // namespace templlm::core::openai

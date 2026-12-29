@@ -2,7 +2,7 @@
 
 #include <algorithm>
 
-namespace snippet::core {
+namespace templlm::core {
 namespace {
 
 enum class CharClass { Newline, Space, Word, Punct };
@@ -95,4 +95,4 @@ DeleteRange compute_ctrl_backspace_range(std::u16string_view text, std::size_t s
   return DeleteRange{pos, a};
 }
 
-} // namespace snippet::core
+} // namespace templlm::core

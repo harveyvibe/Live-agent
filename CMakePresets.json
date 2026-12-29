@@ -13,9 +13,9 @@
       "binaryDir": "${sourceDir}/build/windows-mingw-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "SNIPPET_BUILD_APP": "ON",
-        "SNIPPET_BUILD_TESTS": "ON",
-        "SNIPPET_WARNINGS_AS_ERRORS": "ON"
+        "TEMPLLM_BUILD_APP": "ON",
+        "TEMPLLM_BUILD_TESTS": "ON",
+        "TEMPLLM_WARNINGS_AS_ERRORS": "ON"
       }
     },
     {
@@ -25,9 +25,9 @@
       "binaryDir": "${sourceDir}/build/windows-mingw-debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "SNIPPET_BUILD_APP": "ON",
-        "SNIPPET_BUILD_TESTS": "ON",
-        "SNIPPET_WARNINGS_AS_ERRORS": "OFF"
+        "TEMPLLM_BUILD_APP": "ON",
+        "TEMPLLM_BUILD_TESTS": "ON",
+        "TEMPLLM_WARNINGS_AS_ERRORS": "OFF"
       }
     },
     {
@@ -37,9 +37,9 @@
       "binaryDir": "${sourceDir}/build/windows-msvc-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "SNIPPET_BUILD_APP": "ON",
-        "SNIPPET_BUILD_TESTS": "ON",
-        "SNIPPET_WARNINGS_AS_ERRORS": "ON"
+        "TEMPLLM_BUILD_APP": "ON",
+        "TEMPLLM_BUILD_TESTS": "ON",
+        "TEMPLLM_WARNINGS_AS_ERRORS": "ON"
       }
     },
     {
@@ -49,9 +49,9 @@
       "binaryDir": "${sourceDir}/build/windows-msvc-debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "SNIPPET_BUILD_APP": "ON",
-        "SNIPPET_BUILD_TESTS": "ON",
-        "SNIPPET_WARNINGS_AS_ERRORS": "OFF"
+        "TEMPLLM_BUILD_APP": "ON",
+        "TEMPLLM_BUILD_TESTS": "ON",
+        "TEMPLLM_WARNINGS_AS_ERRORS": "OFF"
       }
     }
   ],

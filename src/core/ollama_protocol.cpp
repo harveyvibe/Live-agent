@@ -7,7 +7,7 @@
 #include <algorithm>
 #include <sstream>
 
-namespace snippet::core::ollama {
+namespace templlm::core::ollama {
 namespace {
 
 bool is_empty_fence_line(std::string_view line) {
@@ -359,4 +359,4 @@ ProviderError map_http_status_error(int status_code, std::string_view body) {
                                        std::to_string(status_code) + ").");
 }
 
-} // namespace snippet::core::ollama
+} // namespace templlm::core::ollama

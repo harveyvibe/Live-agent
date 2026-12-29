@@ -17,10 +17,10 @@
 #include <string>
 #include <vector>
 
-namespace snippet::ui {
+namespace templlm::ui {
 namespace {
 
-constexpr const wchar_t* kSettingsClass = L"SnippetSettingsDialogClass";
+constexpr const wchar_t* kSettingsClass = L"TempLlmSettingsDialogClass";
 
 enum ControlId : int {
   kTab = 100,
@@ -1031,4 +1031,4 @@ void show_settings_dialog_modal(
   }
 }
 
-} // namespace snippet::ui
+} // namespace templlm::ui

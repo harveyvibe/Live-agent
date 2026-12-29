@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <string_view>
 
-namespace snippet::core {
+namespace templlm::core {
 
 struct DeleteRange {
   std::size_t start = 0;
@@ -17,4 +17,4 @@ struct DeleteRange {
 [[nodiscard]] DeleteRange compute_ctrl_backspace_range(std::u16string_view text,
                                                        std::size_t sel_start, std::size_t sel_end);
 
-} // namespace snippet::core
+} // namespace templlm::core

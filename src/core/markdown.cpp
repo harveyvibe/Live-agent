@@ -5,7 +5,7 @@
 #include <cctype>
 #include <charconv>
 
-namespace snippet::core {
+namespace templlm::core {
 namespace {
 
 std::string find_source_url(const std::vector<Source>& sources, std::size_t id) {
@@ -442,4 +442,4 @@ std::string format_reply_for_copy(std::string_view markdown, const std::vector<S
   return out;
 }
 
-} // namespace snippet::core
+} // namespace templlm::core

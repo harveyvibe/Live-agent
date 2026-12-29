@@ -4,7 +4,7 @@
 
 #include <shellapi.h>
 
-namespace snippet::ui {
+namespace templlm::ui {
 
 inline constexpr UINT kTrayCallbackMessage = WM_APP + 50;
 
@@ -35,4 +35,4 @@ private:
   bool created_ = false;
 };
 
-} // namespace snippet::ui
+} // namespace templlm::ui

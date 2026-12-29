@@ -21,7 +21,7 @@
 #include <thread>
 #include <vector>
 
-namespace snippet::ui {
+namespace templlm::ui {
 
 class PopupWindow {
 public:
@@ -139,4 +139,4 @@ private:
   std::thread warmup_;
 };
 
-} // namespace snippet::ui
+} // namespace templlm::ui

@@ -2,7 +2,7 @@
 
 #include <fstream>
 
-namespace snippet::core {
+namespace templlm::core {
 
 TimingTrace::TimingTrace(std::string output_path, std::string request_id, std::string model) {
   auto st = std::make_shared<State>();
@@ -121,4 +121,4 @@ void TimingTrace::Span::finish() {
   completed_ = true;
 }
 
-} // namespace snippet::core
+} // namespace templlm::core

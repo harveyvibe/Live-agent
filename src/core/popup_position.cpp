@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-namespace snippet::core {
+namespace templlm::core {
 
 std::optional<ScreenPoint> compute_popup_position(const PopupPositionInput& input) {
   if (!input.bounds.has_value() && !input.cursor.has_value()) {
@@ -44,4 +44,4 @@ std::optional<ScreenPoint> compute_popup_position(const PopupPositionInput& inpu
   };
 }
 
-} // namespace snippet::core
+} // namespace templlm::core

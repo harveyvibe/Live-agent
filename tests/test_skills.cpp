@@ -5,7 +5,7 @@
 #include <fstream>
 #include <string>
 
-using namespace snippet::core;
+using namespace templlm::core;
 
 namespace {
 
