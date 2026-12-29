@@ -64,6 +64,7 @@ add_library(snippet_core STATIC
   src/core/webpage.cpp
   src/core/ollama_protocol.cpp
   src/core/agent.cpp
+  src/core/acp.cpp
   src/core/popup_position.cpp
   src/core/markdown.cpp
 )
@@ -102,6 +103,7 @@ if(SNIPPET_BUILD_APP)
     src/win32/window_capture.cpp
     src/win32/windows_ocr.cpp
     src/win32/ollama_provider.cpp
+    src/win32/antigravity_provider.cpp
     src/win32/capture_input.cpp
   )
   target_link_libraries(snippet_win32
@@ -176,6 +178,7 @@ if(SNIPPET_BUILD_TESTS)
     tests/test_attachments.cpp
     tests/test_research_webpage.cpp
     tests/test_agent.cpp
+    tests/test_acp.cpp
     tests/test_ollama_protocol.cpp
     tests/test_popup_position_markdown.cpp
   )

@@ -202,6 +202,11 @@ TEST_CASE("make_settings_snapshot applies SNIPPET_OLLAMA_MODEL override") {
   CHECK(kModelOverrideEnv == "SNIPPET_OLLAMA_MODEL");
 
   AppConfig cfg;
+  const auto default_snap = make_settings_snapshot(cfg, "env-model", false);
+  CHECK(default_snap.effective_model == std::string(kDefaultAntigravityModel));
+  CHECK(default_snap.config.backend == Backend::Antigravity);
+
+  cfg.backend = Backend::Ollama;
   const auto none_snap = make_settings_snapshot(cfg, std::nullopt, false);
   CHECK(!none_snap.effective_model.has_value());
   CHECK(none_snap.model_source == ModelSource::None);

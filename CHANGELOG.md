@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.9.0
+
+- Chat now runs through the Antigravity CLI (`agy acp`), default model `gemini-helium-medium`. The process stays warm between turns and falls back to another signed-in account when one fails.
+- Selected text, captures and attachments are sent to Google in this mode. Ollama remains available under Settings > General > Backend.
+- The CLI agent has no file or shell tools; only web search, when enabled.
+
 ## v0.8.0
 
 - Renamed the app from Snippet to TempLLM. Settings are copied from `%APPDATA%\com.snippet.app` on first run.
