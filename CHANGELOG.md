@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.12.2
+
+- Fixed voice chat hearing nothing after the microphone was muted and unmuted. The Windows audio engine could keep handing silence to every app although the microphone worked. The app now notices this while you speak and restarts the stream by itself.
+- When the microphone is muted in Windows, the voice bar's microphone button turns it back on.
+
 ## v0.12.1
 
 - The voice bar says so when the microphone is muted in Windows, instead of showing "Đang nghe..." forever, and goes back to listening once it is unmuted.

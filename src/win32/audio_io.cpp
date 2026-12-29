@@ -16,7 +16,9 @@
 
 // clang-format off
 #include <mmsystem.h>
+#include <mmreg.h>
 #include <mmdeviceapi.h>
+#include <audioclient.h>
 #include <endpointvolume.h>
 #include <wrl/client.h>
 // clang-format on
@@ -283,30 +285,103 @@ void cleanup_wave_in(HWAVEIN& hwi, std::vector<WAVEHDR>& headers,
   hwi = nullptr;
 }
 
+constexpr float kUnmutedLevel = 0.8f;
+constexpr REFERENCE_TIME kExclusiveBuffer = 1'000'000; // 100 ms
+constexpr DWORD kExclusiveMs = 200;
+constexpr GUID kPcmSubFormat = {
+    0x00000001, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
+
 } // namespace
 
-bool is_default_microphone_muted() {
+// IAudioMeterInformation, whose methods MinGW's headers leave out. Not in the anonymous namespace,
+// where GCC may assume that no implementation exists and drop the virtual call.
+struct PeakMeter : IUnknown {
+  virtual HRESULT STDMETHODCALLTYPE GetPeakValue(float* peak) = 0;
+};
+
+namespace {
+
+constexpr GUID kPeakMeterId = {
+    0xc02216f6, 0x8c67, 0x4b5b, {0x9d, 0x00, 0xd0, 0x08, 0xe7, 0x3e, 0x00, 0x64}};
+
+template <typename Interface, typename Use> void with_microphone(const GUID& id, Use use) {
   const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-  bool muted = false;
   {
     using Microsoft::WRL::ComPtr;
     ComPtr<IMMDeviceEnumerator> devices;
     ComPtr<IMMDevice> microphone;
-    ComPtr<IAudioEndpointVolume> volume;
+    ComPtr<Interface> object;
     if (SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
                                    IID_PPV_ARGS(devices.GetAddressOf()))) &&
         SUCCEEDED(devices->GetDefaultAudioEndpoint(eCapture, eConsole, &microphone)) &&
-        SUCCEEDED(microphone->Activate(__uuidof(IAudioEndpointVolume), CLSCTX_ALL, nullptr,
-                                       reinterpret_cast<void**>(volume.GetAddressOf())))) {
-      BOOL mute = FALSE;
-      float level = 1.0f;
-      muted = (SUCCEEDED(volume->GetMute(&mute)) && mute != FALSE) ||
-              (SUCCEEDED(volume->GetMasterVolumeLevelScalar(&level)) && level <= 0.0f);
+        SUCCEEDED(microphone->Activate(id, CLSCTX_ALL, nullptr,
+                                       reinterpret_cast<void**>(object.GetAddressOf())))) {
+      use(*object.Get());
     }
   }
   if (SUCCEEDED(com))
     CoUninitialize();
+}
+
+} // namespace
+
+bool is_default_microphone_muted() {
+  bool muted = false;
+  with_microphone<IAudioEndpointVolume>(
+      __uuidof(IAudioEndpointVolume), [&](IAudioEndpointVolume& volume) {
+        BOOL mute = FALSE;
+        float level = 1.0f;
+        muted = (SUCCEEDED(volume.GetMute(&mute)) && mute != FALSE) ||
+                (SUCCEEDED(volume.GetMasterVolumeLevelScalar(&level)) && level <= 0.0f);
+      });
   return muted;
+}
+
+bool unmute_default_microphone() {
+  bool done = false;
+  with_microphone<IAudioEndpointVolume>(
+      __uuidof(IAudioEndpointVolume), [&](IAudioEndpointVolume& volume) {
+        float level = 1.0f;
+        if (SUCCEEDED(volume.GetMasterVolumeLevelScalar(&level)) && level <= 0.0f)
+          (void)volume.SetMasterVolumeLevelScalar(kUnmutedLevel, nullptr);
+        done = SUCCEEDED(volume.SetMute(FALSE, nullptr));
+      });
+  return done;
+}
+
+float default_microphone_peak() {
+  float peak = 0.0f;
+  with_microphone<PeakMeter>(kPeakMeterId,
+                             [&](PeakMeter& meter) { (void)meter.GetPeakValue(&peak); });
+  return peak;
+}
+
+bool restart_microphone_stream() {
+  bool done = false;
+  with_microphone<IAudioClient>(__uuidof(IAudioClient), [&](IAudioClient& client) {
+    // Exclusive mode takes only formats the hardware has; these cover common microphones.
+    for (const std::uint16_t channels : {2, 1, 4}) {
+      for (const std::uint32_t rate : {48000u, 44100u, 16000u}) {
+        WAVEFORMATEXTENSIBLE format{};
+        format.Format = make_pcm16_format(rate, channels);
+        format.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+        format.Format.cbSize = sizeof(format) - sizeof(format.Format);
+        format.Samples.wValidBitsPerSample = 16;
+        format.SubFormat = kPcmSubFormat;
+        if (client.IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, &format.Format, nullptr) != S_OK)
+          continue;
+        if (SUCCEEDED(client.Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0, kExclusiveBuffer, 0,
+                                        &format.Format, nullptr)) &&
+            SUCCEEDED(client.Start())) {
+          Sleep(kExclusiveMs);
+          (void)client.Stop();
+          done = true;
+        }
+        return;
+      }
+    }
+  });
+  return done;
 }
 
 core::Result<RecordedAudio>

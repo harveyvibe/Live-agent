@@ -34,10 +34,15 @@ constexpr std::uint32_t kLiveContextTokens = 4096;
 constexpr std::uint32_t kLiveReplyTokens = 220;
 constexpr std::uint32_t kScreenIntervalMs = 2000;
 constexpr std::uint32_t kScreenMaxEdge = 1024;
-constexpr const char* kMicMutedText = "Mic đang tắt trong Windows";
+constexpr const char* kMicMutedText = "Mic tắt, bấm để bật";
 constexpr double kLiveTemperature = 0.3; // the small live model rambles at its default of 1.0
 constexpr int kMaxFailuresInARow = 4;
 constexpr ULONGLONG kMicMuteCheckMs = 1000;
+constexpr ULONGLONG kMicStuckCheckMs = 250;
+constexpr float kDigitalSilenceRms = 3e-5f; // WinMM's dither; the quietest real room is above it
+constexpr float kAudiblePeak = 0.02f;
+constexpr int kStuckSigns = 3;
+constexpr int kMaxStreamRestarts = 3; // it interrupts other recording apps, so do not insist
 
 using ChatResult = core::Result<core::ChatMessage, core::ProviderError>;
 
@@ -551,19 +556,40 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
   log.write("session started, live model " + std::string(use_live_model ? "on" : "off"));
   std::optional<core::SpeechLanguage> language;
   int failures = 0;
-  bool mic_muted = false;
-  ULONGLONG mic_checked_at = 0;
+  mic_muted_.store(false);
+  ULONGLONG mute_checked_at = 0;
   // Without this a muted microphone looks like an app that stopped listening.
-  auto check_mic = [&] {
-    if (mic_checked_at != 0 && GetTickCount64() - mic_checked_at < kMicMuteCheckMs)
+  auto check_mute = [&] {
+    if (mute_checked_at != 0 && GetTickCount64() - mute_checked_at < kMicMuteCheckMs)
       return;
-    mic_checked_at = GetTickCount64();
+    mute_checked_at = GetTickCount64();
     const bool muted = win32::is_default_microphone_muted();
-    if (muted == mic_muted)
+    if (muted == mic_muted_.exchange(muted))
       return;
-    mic_muted = muted;
     log.write(muted ? "microphone muted in Windows" : "microphone unmuted");
     update_ui_state(VoiceBarState::Listening, muted ? kMicMutedText : "Đang nghe...");
+  };
+  // True when the microphone hears sound but Windows has handed over nothing but silence since the
+  // session started or the microphone was unmuted. A noise-suppressing microphone also sends
+  // silence at times, but it has let some sound through before.
+  ULONGLONG stuck_checked_at = 0;
+  bool mic_delivers = false;
+  int stuck_signs = 0;
+  int stream_restarts = 0;
+  auto is_mic_stuck = [&](float rms) {
+    if (mic_muted_.load()) {
+      mic_delivers = false;
+      stuck_signs = 0;
+      return false;
+    }
+    mic_delivers = mic_delivers || rms > kDigitalSilenceRms;
+    if (mic_delivers || stream_restarts >= kMaxStreamRestarts ||
+        GetTickCount64() - stuck_checked_at < kMicStuckCheckMs)
+      return false;
+    stuck_checked_at = GetTickCount64();
+    if (win32::default_microphone_peak() >= kAudiblePeak)
+      ++stuck_signs;
+    return stuck_signs >= kStuckSigns;
   };
   // Most failures pass (a headset reconnects, a server restarts), so the conversation goes on by
   // itself and only stops when they keep coming.
@@ -672,7 +698,7 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     };
 
     // --- Listen ---
-    update_ui_state(VoiceBarState::Listening, mic_muted ? kMicMutedText : "Đang nghe...");
+    update_ui_state(VoiceBarState::Listening, mic_muted_.load() ? kMicMutedText : "Đang nghe...");
     win32::VadOptions vad;
     vad.sample_rate = 16000;
     vad.silence_ms = vcfg.vad_silence_ms;
@@ -688,11 +714,16 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
       };
     }
 
+    bool mic_stuck = false;
     auto rec = recorder_.record_utterance(
         vad, turn_cancel,
         [&](float rms) {
           audio_level_.store(rms, std::memory_order_relaxed);
-          check_mic();
+          check_mute();
+          if (!mic_stuck && is_mic_stuck(rms)) {
+            mic_stuck = true;
+            turn_cancel.cancel(); // the recording has to be closed first
+          }
         },
         [&] {
           frame = screen_.latest();
@@ -713,6 +744,13 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     audio_level_.store(0.0f, std::memory_order_relaxed);
     if (session_cancel.is_cancelled())
       break;
+    if (mic_stuck) {
+      stuck_signs = 0;
+      ++stream_restarts;
+      log.write(win32::restart_microphone_stream() ? "restarted the stuck microphone stream"
+                                                   : "the microphone stream is stuck");
+      continue;
+    }
     if (turn_cancel.is_cancelled())
       continue;
     if (!rec) {
@@ -720,7 +758,7 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
       continue;
     }
     if (!rec.value().speech_detected || rec.value().samples.empty()) {
-      if (mic_muted)
+      if (mic_muted_.load())
         continue;
       log.write(rec.value().has_signal ? "no speech" : "no signal from the microphone");
       if (!rec.value().has_signal)
@@ -1078,6 +1116,10 @@ LRESULT VoiceBar::handle_message(UINT msg, WPARAM wp, LPARAM lp) {
       return 0;
     }
     if (hz == HitZone::MicButton) {
+      if (state_ == VoiceBarState::Listening && mic_muted_.load()) {
+        (void)win32::unmute_default_microphone();
+        return 0;
+      }
       if (state_ == VoiceBarState::Listening) {
         paused_.store(true, std::memory_order_release);
         core::CancellationToken tc;
