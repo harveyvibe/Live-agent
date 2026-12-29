@@ -151,6 +151,8 @@ if(TEMPLLM_BUILD_APP)
     src/ui/theme.cpp
     src/ui/tray_icon.cpp
     src/ui/rich_markdown.cpp
+    src/ui/reply_images.cpp
+    src/ui/image_viewer.cpp
     src/ui/region_overlay.cpp
     src/ui/window_picker.cpp
     src/ui/settings_dialog.cpp
@@ -210,6 +212,7 @@ if(TEMPLLM_BUILD_TESTS)
 
   if(TEMPLLM_BUILD_APP)
     add_executable(templlm_win32_tests
+      src/ui/reply_images.cpp
       tests/test_main.cpp
       tests/test_win32_smoke.cpp
     )
