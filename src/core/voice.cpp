@@ -533,7 +533,8 @@ bool asks_about_pointer(std::string_view transcript) {
                    (words[i - 1] == "màn" && words[i] == "hình"))))
       return false;
   }
-  return std::find(words.begin() + 1, words.end(), "ô") != words.end() ||
+  return asks_about_picture(transcript) ||
+         std::find(words.begin() + 1, words.end(), "ô") != words.end() ||
          std::any_of(words.begin(), words.end(), [](const std::string& word) {
            return std::find(std::begin(kWords), std::end(kWords), word) != std::end(kWords);
          });

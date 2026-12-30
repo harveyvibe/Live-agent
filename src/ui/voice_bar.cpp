@@ -743,8 +743,7 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
         auto messages = history;
         const ScreenView seen = view.valid() ? view.get() : ScreenView{};
         const bool picture =
-            use_live_model && !target.picture.empty() &&
-            (core::voice::asks_about_pointer(text) || core::voice::asks_about_picture(text)) &&
+            use_live_model && !target.picture.empty() && core::voice::asks_about_pointer(text) &&
             core::voice::points_at_picture(target.nearby, seen.accessible, seen.text_is_accessible,
                                            target.looks_like_image);
         if (picture) {
