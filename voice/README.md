@@ -38,8 +38,14 @@ Live mode uses smaller engines through [`sherpa-onnx`](https://github.com/k2-fsa
 | --- | --- | --- |
 | `model=zipformer` (STT) | Vietnamese: `sherpa-onnx-zipformer-vi-int8-2025-04-20` | Apache-2.0 |
 | | English: `sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8` | [CC BY 4.0](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m), NVIDIA |
+| `model=live`, `voice=vi` or `vi:<name>` (TTS) | VieNeu-TTS v3 Nano, 4 steps, voice Trúc Ly by default; Piper until it has loaded or if it fails | Apache-2.0 |
+| `model=live`, `voice=en` (TTS) | Piper, as below | |
 | `model=piper`, `voice=en` (TTS) | Piper `en_US-ljspeech-medium` | Public domain ([LJ Speech](https://keithito.com/LJ-Speech-Dataset/)) |
 | `model=piper`, `voice=vi` (TTS) | Piper `vi_VN-vais1000-medium` | MIT; voice trained on [VAIS-1000](https://ieee-dataport.org/documents/vais-1000-vietnamese-speech-synthesis-corpus), CC BY 4.0 |
+
+The first live session downloads about 270 MB of VieNeu files from Hugging Face. To change the Vietnamese voice, enter one of these as the VI voice in Settings: Trúc Ly, Mỹ Duyên, Mai Anh, Xuân Tiên, Ái Hân, Minh Quân, Mạnh Dũng, Hữu Quân, Đức Trí, Anh Khôi, Adam. Enter `piper` for the previous voice, which takes less CPU.
+
+`/v1/audio/vad` runs the Silero v6 voice activity model that comes with faster-whisper. Live Agent uses it to find where speech starts and ends and to notice when you talk over a reply. Loudness decides while the model is unavailable.
 
 Every utterance goes through both recognizers, and the more plausible transcript wins, so you can switch language between turns. Vietnamese transcripts are lower case without punctuation. The English models load in the background after the Vietnamese ones; until then, or if they cannot be downloaded, live mode is Vietnamese only. Archives are checked against a pinned SHA-256 before they are unpacked.
 
@@ -130,7 +136,8 @@ python -m unittest voice\test_server.py -v
 | --- | --- | --- |
 | `GET /health` | — | `{"status":"ok","engines":{"whisper":bool,"kokoro":bool,"vieneu":bool,"zipformer":bool,"piper":bool},"models_dir":str}` |
 | `POST /v1/audio/transcriptions` | `multipart/form-data`: `file`, `model` (default `"small"`, or `"zipformer"`), `language` (optional, empty/`"auto"` = auto-detect), `response_format` (`"json"` or `"text"`) | `{"text": "..."}` or `text/plain` |
-| `POST /v1/audio/speech` | JSON: `{"model":"auto"\|"piper"\|"vieneu"\|"kokoro","input":str,"voice":str,"response_format":"wav","speed":1.0}` | `audio/wav` (PCM16, header `X-Voice-Engine`) |
+| `POST /v1/audio/vad?session=<id>` | Raw 16 kHz mono PCM16; state is kept per session | `{"speech": [0.98, ...]}`, one probability per 32 ms |
+| `POST /v1/audio/speech` | JSON: `{"model":"auto"\|"live"\|"piper"\|"vieneu"\|"kokoro","input":str,"voice":str,"response_format":"wav","speed":1.0}` | `audio/wav` (PCM16, header `X-Voice-Engine`) |
 
 ### CLI Arguments & Environment Variables
 

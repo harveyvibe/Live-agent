@@ -45,6 +45,8 @@ constexpr ULONGLONG kMicStuckCheckMs = 250;
 constexpr float kDigitalSilenceRms = 3e-5f; // WinMM's dither; the quietest real room is above it
 constexpr float kAudiblePeak = 0.02f;
 constexpr int kStuckSigns = 3;
+// Speech is noticed only after it has gone on for a while, so listening resumes a little earlier.
+constexpr std::uint64_t kBargeInLookback = win32::kMicrophoneRate * 7 / 10;
 constexpr int kMaxStreamRestarts = 3; // it interrupts other recording apps, so do not insist
 
 using ChatResult = core::Result<core::ChatMessage, core::ProviderError>;
@@ -64,6 +66,7 @@ class SessionLog {
 public:
   SessionLog() : out_(win32::app_config_dir() / L"voice-session.log", std::ios::trunc) {}
   void write(const std::string& line) {
+    std::lock_guard lock(mutex_);
     SYSTEMTIME t{};
     GetLocalTime(&t);
     char stamp[16];
@@ -74,6 +77,7 @@ public:
   }
 
 private:
+  std::mutex mutex_; // the barge-in monitor reports from its own thread
   std::ofstream out_;
 };
 
@@ -566,6 +570,25 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
 
   std::vector<core::ChatMessage> history = system_messages();
 
+  // The bundled speech server runs a voice activity model. Another server has none, and then
+  // loudness decides, as it does while the model does not answer.
+  std::atomic<int> streams{0};
+  std::atomic<bool> detector_failed{false};
+  auto speech_detector = [&]() -> win32::SpeechDetector {
+    if (!uses_local_stt)
+      return {};
+    return [&, http = std::make_shared<win32::WinHttpClient>(),
+            id = std::to_string(GetTickCount64()) + "-" + std::to_string(++streams)](
+               std::span<const std::int16_t> samples) -> std::optional<std::vector<float>> {
+      auto scores = core::voice::speech_probabilities(*http, vcfg, id, samples, session_cancel);
+      if (scores)
+        return std::move(scores.value());
+      if (!session_cancel.is_cancelled() && !detector_failed.exchange(true))
+        log.write("voice activity model failed: " + scores.error());
+      return std::nullopt;
+    };
+  };
+
   // One attempt at answering. Live mode starts it during a short pause, before it is certain that
   // the user is done; the gate keeps it silent until then, and it is thrown away if they go on.
   struct Attempt {
@@ -578,6 +601,18 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
       cancel.cancel();
       if (worker.joinable())
         worker.join();
+    }
+  };
+
+  // Commits a turn to the bounded in-RAM history. Screen frames are never kept.
+  auto remember = [&history](const Attempt& turn) {
+    history.push_back(user_message(turn.message, {}));
+    core::ChatMessage reply;
+    reply.role = core::ChatRole::Assistant;
+    reply.content = turn.result.reply;
+    history.push_back(std::move(reply));
+    while (history.size() > kMaxIncognitoMessages && history.size() > 3) {
+      history.erase(history.begin() + 1, history.begin() + 3);
     }
   };
 
@@ -638,10 +673,13 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
       Sleep(25);
   };
 
+  barge_position_.store(0);
+
   // 5. Hands-free continuous conversation loop (incognito RAM-only history).
   while (!session_cancel.is_cancelled()) {
     if (paused_.load(std::memory_order_acquire)) {
       audio_level_.store(0.0f, std::memory_order_relaxed);
+      microphone_.stop(); // no recording indicator while the user expects none
       Sleep(40);
       continue;
     }
@@ -654,10 +692,18 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
       turn_cancel_ = turn_cancel;
     }
 
-    std::string frame;                           // screen as it was when the user started talking
-    std::shared_future<std::string> screen_note; // the same as text
+    std::string frame; // screen as it was when the user started talking
+    struct ScreenView {
+      std::string note;       // for the model
+      std::string accessible; // see win32::ScreenText
+      bool text_is_accessible = false;
+    };
+    std::shared_future<ScreenView> screen_view; // the same as text
+    auto note_of = [](const std::shared_future<ScreenView>& view) {
+      return view.valid() ? view.get().note : std::string();
+    };
     ULONGLONG screen_read_at = 0;
-    std::vector<std::shared_future<std::string>> outdated_notes; // their destructors may wait
+    std::vector<std::shared_future<ScreenView>> outdated_views; // their destructors may wait
     // The live model shrinks a screenshot until no text is legible, and takes long to do so. It
     // gets the text instead, and the picture only when that is what the question needs.
     auto screen_message = [use_live_model](const std::string& note, const std::string& text,
@@ -685,8 +731,8 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
       if (!frame.empty())
         pointer = std::async(std::launch::async, win32::read_pointer_target).share();
       turn.build_messages =
-          [&history, &screen_message, frame, note = screen_note, pointer, self,
-           previous = language](
+          [&history, &screen_message, &note_of, use_live_model, frame, view = screen_view, pointer,
+           self, previous = language](
               const std::string& text,
               core::SpeechLanguage spoken) -> std::optional<std::vector<core::ChatMessage>> {
         if (text.empty())
@@ -694,17 +740,28 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
         win32::PointerTarget target;
         if (pointer.valid())
           target = pointer.get();
+        auto messages = history;
+        const ScreenView seen = view.valid() ? view.get() : ScreenView{};
+        const bool picture =
+            use_live_model && !target.picture.empty() &&
+            (core::voice::asks_about_pointer(text) || core::voice::asks_about_picture(text)) &&
+            core::voice::points_at_picture(target.nearby, seen.accessible, seen.text_is_accessible,
+                                           target.looks_like_image);
+        if (picture) {
+          self->message = core::voice::picture_note(target.nearby, target.window) +
+                          core::voice::with_turn_context(text, spoken, previous, {}, {});
+          messages.push_back(user_message(self->message, target.picture));
+          return messages;
+        }
         self->message =
             core::voice::with_turn_context(text, spoken, previous, target.text, target.window);
-        auto messages = history;
-        messages.push_back(
-            screen_message(note.valid() ? note.get() : std::string(), self->message, frame));
+        messages.push_back(screen_message(note_of(view), self->message, frame));
         return messages;
       };
       if (use_live_model) {
-        turn.warm_up = [&, frame, note = screen_note](const core::CancellationToken& cancel) {
+        turn.warm_up = [&, frame, view = screen_view](const core::CancellationToken& cancel) {
           auto messages = history;
-          messages.push_back(screen_message(note.valid() ? note.get() : std::string(), {}, frame));
+          messages.push_back(screen_message(note_of(view), {}, frame));
           (void)live_chat(std::move(messages), 1, cancel, {});
         };
       }
@@ -716,8 +773,13 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
       };
       turn.play = [&](const std::vector<std::uint8_t>& wav, const core::CancellationToken& cancel) {
         if (vcfg.voice_barge_in && !barge_monitor_.is_running()) {
-          (void)barge_monitor_.start(std::max(vcfg.vad_threshold * 1.8, 0.03),
-                                     [this]() { barge_in(); });
+          (void)barge_monitor_.start(
+              microphone_, speech_detector(), std::max(vcfg.vad_threshold * 1.8, 0.03),
+              [this] { return audio_level_.load(std::memory_order_relaxed); },
+              [this](std::uint64_t position) {
+                barge_position_.store(position);
+                barge_in();
+              });
         }
         (void)player_.play_wav(
             wav, cancel, [&](float rms) { audio_level_.store(rms, std::memory_order_relaxed); });
@@ -746,7 +808,9 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     // --- Listen ---
     update_ui_state(VoiceBarState::Listening, mic_muted_.load() ? kMicMutedText : listening_text);
     win32::VadOptions vad;
-    vad.sample_rate = 16000;
+    vad.detector = speech_detector();
+    if (const auto position = barge_position_.exchange(0); position > 0)
+      vad.start_at = position - std::min(position, kBargeInLookback);
     vad.silence_ms = vcfg.vad_silence_ms;
     vad.energy_threshold = vcfg.vad_threshold;
     if (use_live_model) {
@@ -762,7 +826,7 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
 
     bool mic_stuck = false;
     auto rec = recorder_.record_utterance(
-        vad, turn_cancel,
+        microphone_, vad, turn_cancel,
         [&](float rms) {
           audio_level_.store(rms, std::memory_order_relaxed);
           check_mute();
@@ -774,13 +838,14 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
         [&] {
           frame = screen_.latest();
           if (screen_.active() &&
-              (!screen_note.valid() || GetTickCount64() - screen_read_at > kScreenTextFreshMs)) {
-            if (screen_note.valid())
-              outdated_notes.push_back(screen_note);
+              (!screen_view.valid() || GetTickCount64() - screen_read_at > kScreenTextFreshMs)) {
+            if (screen_view.valid())
+              outdated_views.push_back(screen_view);
             screen_read_at = GetTickCount64();
-            screen_note = std::async(std::launch::async, [] {
-                            const auto seen = win32::read_screen_text();
-                            return core::voice::screen_note(seen.window, seen.text);
+            screen_view = std::async(std::launch::async, [] {
+                            auto seen = win32::read_screen_text();
+                            return ScreenView{core::voice::screen_note(seen.window, seen.text),
+                                              std::move(seen.accessible), seen.text_is_accessible};
                           }).share();
           }
           if (!use_live_model)
@@ -790,10 +855,9 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
           prefill = std::make_unique<Attempt>();
           Attempt* self = prefill.get();
           turn_cancel.on_cancel([cancel = self->cancel] { cancel.cancel(); });
-          self->worker = std::thread([&, self, note = screen_note] {
+          self->worker = std::thread([&, self, view = screen_view] {
             auto messages = history;
-            messages.push_back(
-                screen_message(note.valid() ? note.get() : std::string(), {}, frame));
+            messages.push_back(screen_message(note_of(view), {}, frame));
             (void)live_chat(std::move(messages), 1, self->cancel, {});
           });
         });
@@ -801,7 +865,10 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     audio_level_.store(0.0f, std::memory_order_relaxed);
     if (session_cancel.is_cancelled())
       break;
+    if (const auto holes = microphone_.take_dropouts(); holes > 0)
+      log.write("the microphone lost audio " + std::to_string(holes) + " times");
     if (mic_stuck) {
+      microphone_.stop();
       stuck_signs = 0;
       ++stream_restarts;
       log.write(win32::restart_microphone_stream() ? "restarted the stuck microphone stream"
@@ -842,8 +909,13 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
     }
     if (session_cancel.is_cancelled())
       break;
-    if (turn_cancel.is_cancelled())
+    if (turn_cancel.is_cancelled()) {
+      // Cut short while speaking: "no, I meant the other one" needs to know what was said.
+      if (attempt->result.played_audio && !attempt->result.reply.empty())
+        remember(*attempt);
+      log.write("interrupted");
       continue;
+    }
 
     const auto& result = attempt->result;
     if (!result.error.empty()) {
@@ -866,16 +938,10 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
       Sleep(25);
     }
 
-    // Commit the turn to bounded in-RAM history. Screen frames are never kept.
-    history.push_back(user_message(attempt->message, {}));
-    core::ChatMessage reply_msg;
-    reply_msg.role = core::ChatRole::Assistant;
-    reply_msg.content = result.reply;
-    history.push_back(std::move(reply_msg));
-    while (history.size() > kMaxIncognitoMessages && history.size() > 3) {
-      history.erase(history.begin() + 1, history.begin() + 3);
-    }
+    remember(*attempt);
   }
+  barge_monitor_.stop(); // it uses what is about to go out of scope
+  microphone_.stop();
 }
 
 RECT VoiceBar::mic_button_rect() const {

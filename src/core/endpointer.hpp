@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace templlm::core::voice {
 
@@ -23,7 +24,8 @@ private:
   std::uint32_t block_ms_ = 0;
 };
 
-// Finds where an utterance starts, pauses and ends from a stream of microphone levels.
+// Finds where an utterance starts, pauses and ends from a stream of microphone levels. A voice
+// activity model decides what is speech when its probability is given; loudness does otherwise.
 class Endpointer {
 public:
   struct Options {
@@ -42,7 +44,8 @@ public:
   };
 
   Endpointer(const Options& options, SpeechGate& gate) : options_(options), gate_(gate) {}
-  [[nodiscard]] Event push(double level, std::uint32_t ms);
+  [[nodiscard]] Event push(double level, std::uint32_t ms,
+                           std::optional<double> speech_probability = std::nullopt);
 
 private:
   Options options_;
@@ -52,6 +55,24 @@ private:
   bool paused_ = false;
   std::uint32_t since_start_ms_ = 0;
   std::uint32_t last_speech_ms_ = 0;
+};
+
+// Decides whether the user is talking over the assistant. The microphone also hears the
+// loudspeakers, and to a voice activity model that is speech too, so the start of every reply is
+// used to learn how loud the echo is; only a clearly louder voice counts.
+class EchoGuard {
+public:
+  void begin_reply();
+  // `playback` is the level being played now. True once the user has talked for long enough.
+  [[nodiscard]] bool push(double microphone, double playback, bool speech, std::uint32_t ms);
+
+private:
+  double coupling_ = 0.0; // microphone level per unit of playback level
+  double recent_ = 0.0;   // playback level, falling off as slowly as an echo does
+  double loudest_echo_ = 0.0;
+  double loudest_playback_ = 0.0;
+  std::uint32_t learned_ms_ = 0;
+  std::uint32_t talking_ms_ = 0;
 };
 
 } // namespace templlm::core::voice

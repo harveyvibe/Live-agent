@@ -34,6 +34,61 @@ class TestFastEngines(unittest.TestCase):
         self.assertEqual(server.resolve_tts_engine("piper", "Paris."), "piper")
         self.assertEqual(server.resolve_tts_engine("piper", "Xin chào"), "piper")
 
+    def test_live_voice_falls_back_to_piper(self) -> None:
+        manager = server.VoiceEngineManager()
+        spoken = []
+        manager.fast.synthesize = lambda text, speed, language: (
+            spoken.append(language) or [0.0] * 10, 16000)
+        speak = lambda voice, text="Xin chào": manager.synthesize_speech(
+            server.SpeechRequestPayload(input=text, model="live", voice=voice))[1]
+        with mock.patch.object(server.fast_engines, "is_installed", return_value=True):
+            loading = threading.Event()
+            with mock.patch.object(manager, "warm_up_live_voice", side_effect=loading.set):
+                self.assertEqual(speak("vi"), "piper")  # not loaded yet
+                self.assertTrue(loading.wait(5))
+            with mock.patch.object(manager, "synthesize_vieneu", return_value=b"wav") as vieneu:
+                vieneu.side_effect = RuntimeError("no network")
+                manager.warm_up_live_voice()
+                manager.warm_up_live_voice()  # too soon after the failure
+                self.assertEqual(vieneu.call_count, 1)
+                self.assertFalse(manager._live_voice_ready)
+                vieneu.side_effect = None
+                manager._live_voice_retry_at = 0.0
+                manager.warm_up_live_voice()
+                self.assertTrue(manager._live_voice_ready)
+            with mock.patch.object(manager, "synthesize_vieneu", return_value=b"wav") as vieneu:
+                self.assertEqual(speak("vi"), "vieneu")
+                self.assertEqual(vieneu.call_args.args[1], server.LIVE_VIENEU_VOICE)
+                self.assertEqual(speak("vi:Minh Quân", "Paris."), "vieneu")
+                self.assertEqual(vieneu.call_args.args[1], "Minh Quân")
+                self.assertEqual(speak("vi:piper"), "piper")
+                self.assertEqual(speak("en", "Hello"), "piper")
+                vieneu.side_effect = RuntimeError("broken")
+                self.assertEqual(speak("vi"), "piper")
+        self.assertEqual(spoken, ["vi", "vi", "en", "vi"])
+
+    def test_voice_activity_keeps_state_between_requests(self) -> None:
+        try:
+            import numpy as np
+        except ImportError:
+            self.skipTest("numpy is not installed")
+
+        class Model:
+            def run(self, _outputs, inputs):
+                assert inputs["input"].shape == (1, 576)
+                return [np.array([[inputs["h"].max()]])], inputs["h"] + 1, inputs["c"]
+
+        vad = server.fast_engines.VoiceActivity()
+        vad._model = Model()
+        second = b"\0\0" * 16000
+        self.assertEqual(vad.push("a", second[:1000]), [])  # less than one window
+        self.assertEqual(vad.push("a", second[:1048]), [0.0, 1.0])
+        self.assertEqual(vad.push("b", second[:1024]), [0.0])
+        self.assertEqual(vad.push("a", second[:1024]), [2.0])
+        for i in range(20):
+            vad.push(str(i), b"")
+        self.assertLessEqual(len(vad._sessions), vad._MAX_SESSIONS)
+
     def test_transcript_language_choice(self) -> None:
         # Real output of both recognizers, (Vietnamese, English), for the same clip.
         choose = server.fast_engines.is_english

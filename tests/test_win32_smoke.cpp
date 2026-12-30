@@ -473,6 +473,25 @@ TEST_CASE("voice turn stays silent until the gate opens and drops cancelled repl
 
   win32::PlaybackGate open_gate;
   open_gate.open();
+
+  SUBCASE("an interrupted reply keeps the part that was heard") {
+    const core::CancellationToken cancel;
+    turn.chat = [&](std::vector<core::ChatMessage>, const core::CancellationToken& token,
+                    const core::GenerationCallback& on_event) {
+      on_event({core::GenerationEventKind::Delta, "First part. Second part"});
+      for (int i = 0; i < 500 && !token.is_cancelled(); ++i)
+        Sleep(10);
+      return core::Result<core::ChatMessage, core::ProviderError>::err(
+          core::ProviderError::cancelled());
+    };
+    turn.play = [&](const std::vector<std::uint8_t>&, const core::CancellationToken&) {
+      cancel.cancel();
+    };
+    const auto result = win32::run_voice_turn(turn, samples, 16000, open_gate, cancel);
+    CHECK(result.played_audio);
+    CHECK(result.reply == "First part.");
+  }
+
   int recoveries = 0;
 
   SUBCASE("a failed speech server is recovered once and the sentence is retried") {
@@ -561,6 +580,21 @@ TEST_CASE("Windows OCR reads words with their positions") {
   }
   CHECK(words_at(words, 60, 85) == "Recycle Bin");
   CHECK(words_at(words, 60, 30) == "Program Files");
+}
+
+TEST_CASE("a photo is told apart from a plain interface") {
+  using namespace templlm::win32;
+  BgraImage image;
+  image.width = 64;
+  image.height = 64;
+  image.pixels.assign(64 * 64 * 4, 255);
+  for (std::size_t i = 0; i < image.pixels.size(); i += 40) // a tenth is text
+    image.pixels[i] = static_cast<std::uint8_t>(i / 40);
+  CHECK_FALSE(looks_like_image(image));
+  for (std::size_t i = 0; i < image.pixels.size(); ++i)
+    image.pixels[i] = static_cast<std::uint8_t>(i / 4 / 64 * 4);
+  CHECK(looks_like_image(image));
+  CHECK_FALSE(looks_like_image({}));
 }
 
 TEST_CASE("screen share keeps no frame once stopped") {

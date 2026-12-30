@@ -202,7 +202,11 @@ WinHttpClient::send_stream(const core::HttpRequest& request,
 
   auto tracker = std::make_shared<ActiveRequestTracker>();
   tracker->set(raw_req);
-  cancellation.on_cancel([tracker]() { tracker->cancel(); });
+  const struct Registration {
+    const core::CancellationToken& token;
+    std::uint64_t id;
+    ~Registration() { token.forget(id); }
+  } registration{cancellation, cancellation.on_cancel([tracker]() { tracker->cancel(); })};
 
   auto close_if_owned = [&]() {
     HINTERNET h = nullptr;

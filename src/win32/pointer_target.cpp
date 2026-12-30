@@ -1,5 +1,7 @@
 #include "win32/pointer_target.hpp"
 
+#include "core/base64.hpp"
+
 #include "win32/win_utils.hpp"
 
 #include <algorithm>
@@ -219,6 +221,54 @@ std::vector<OcrWord> recognize_words(const BgraImage& image) {
   return found;
 }
 
+bool looks_like_image(const BgraImage& image) {
+  constexpr std::size_t kBlock = 8;
+  constexpr double kSurfaceBlocks = 0.05; // plain blocks of one color that make it a background
+  constexpr double kSurfacePixels = 0.25; // for dense text, which leaves no block plain
+  constexpr double kPictureBlocks = 0.015;
+  constexpr std::size_t kColors = 4096; // 4 bits per channel
+  const std::size_t columns = image.width / kBlock;
+  const std::size_t rows = image.height / kBlock;
+  const auto blocks = static_cast<double>(columns * rows);
+  if (blocks == 0 || image.pixels.size() != std::size_t{image.width} * image.height * 4)
+    return false;
+
+  auto color_at = [&image](std::size_t block_x, std::size_t block_y, std::size_t i) {
+    const std::size_t x = block_x * kBlock + i % kBlock;
+    const std::size_t y = block_y * kBlock + i / kBlock;
+    const std::uint8_t* p = image.pixels.data() + (y * image.width + x) * 4;
+    return static_cast<std::size_t>((p[0] >> 4) << 8 | (p[1] >> 4) << 4 | p[2] >> 4);
+  };
+  std::vector<std::size_t> pixels(kColors);
+  std::vector<std::size_t> plain(kColors);
+  for (std::size_t y = 0; y < rows; ++y) {
+    for (std::size_t x = 0; x < columns; ++x) {
+      const std::size_t first = color_at(x, y, 0);
+      bool same = true;
+      for (std::size_t i = 0; i < kBlock * kBlock; ++i) {
+        const std::size_t color = color_at(x, y, i);
+        ++pixels[color];
+        same = same && color == first;
+      }
+      plain[first] += same;
+    }
+  }
+  auto is_surface = [&](std::size_t color) {
+    return static_cast<double>(plain[color]) >= kSurfaceBlocks * blocks ||
+           static_cast<double>(pixels[color]) >= kSurfacePixels * blocks * kBlock * kBlock;
+  };
+  std::size_t covered = 0;
+  for (std::size_t y = 0; y < rows; ++y) {
+    for (std::size_t x = 0; x < columns; ++x) {
+      bool background = false;
+      for (std::size_t i = 0; i < kBlock * kBlock && !background; ++i)
+        background = is_surface(color_at(x, y, i));
+      covered += !background;
+    }
+  }
+  return static_cast<double>(covered) >= kPictureBlocks * blocks;
+}
+
 std::string words_at(const std::vector<OcrWord>& words, double x, double y) {
   auto distance = [](double value, double from, double size) {
     return std::max({from - value, value - (from + size), 0.0});
@@ -266,6 +316,33 @@ std::string words_at(const std::vector<OcrWord>& words, double x, double y) {
   return out;
 }
 
+namespace {
+
+// The part of the image within the given distance of a point; empty when nothing is left.
+BgraImage crop_around(const BgraImage& image, int x, int y, int half_width, int half_height) {
+  const int left = std::max(x - half_width, 0);
+  const int top = std::max(y - half_height, 0);
+  const int right = std::min(x + half_width, static_cast<int>(image.width));
+  const int bottom = std::min(y + half_height, static_cast<int>(image.height));
+  BgraImage crop;
+  if (right <= left || bottom <= top)
+    return crop;
+  crop.width = static_cast<std::uint32_t>(right - left);
+  crop.height = static_cast<std::uint32_t>(bottom - top);
+  const std::size_t stride = static_cast<std::size_t>(crop.width) * 4;
+  crop.pixels.resize(stride * crop.height);
+  for (std::uint32_t row = 0; row < crop.height; ++row) {
+    std::memcpy(crop.pixels.data() + row * stride,
+                image.pixels.data() + ((static_cast<std::size_t>(top) + row) * image.width +
+                                       static_cast<std::size_t>(left)) *
+                                          4,
+                stride);
+  }
+  return crop;
+}
+
+} // namespace
+
 PointerTarget read_pointer_target() {
   PointerTarget target;
   POINT pointer{};
@@ -283,32 +360,26 @@ PointerTarget read_pointer_target() {
   if (!shot)
     return target;
   constexpr int kHalfWidth = 420;
-  constexpr int kHalfHeight = 90;
+  constexpr int kHalfHeight = 200;
+  constexpr int kPictureHalfWidth = 320;
+  constexpr std::uint32_t kZoom = 2; // small interface fonts are misread at their real size
   const BgraImage& screen = shot.value().image;
   const int px = pointer.x - shot.value().left;
   const int py = pointer.y - shot.value().top;
-  const int left = std::max(px - kHalfWidth, 0);
-  const int top = std::max(py - kHalfHeight, 0);
-  const int right = std::min(px + kHalfWidth, static_cast<int>(screen.width));
-  const int bottom = std::min(py + kHalfHeight, static_cast<int>(screen.height));
-  if (right <= left || bottom <= top)
+  const BgraImage area = crop_around(screen, px, py, kHalfWidth, kHalfHeight);
+  if (area.pixels.empty())
     return target;
-
-  BgraImage crop;
-  crop.width = static_cast<std::uint32_t>(right - left);
-  crop.height = static_cast<std::uint32_t>(bottom - top);
-  crop.pixels.resize(static_cast<std::size_t>(crop.width) * crop.height * 4);
-  for (std::uint32_t row = 0; row < crop.height; ++row) {
-    std::memcpy(crop.pixels.data() + static_cast<std::size_t>(row) * crop.width * 4,
-                screen.pixels.data() + ((static_cast<std::size_t>(top) + row) * screen.width +
-                                        static_cast<std::size_t>(left)) *
-                                           4,
-                static_cast<std::size_t>(crop.width) * 4);
+  if (auto large = resize_bgra(area, area.width * kZoom, area.height * kZoom)) {
+    const auto words = recognize_words(large.value());
+    target.text = words_at(words, std::min(px, kHalfWidth) * static_cast<double>(kZoom),
+                           std::min(py, kHalfHeight) * static_cast<double>(kZoom));
+    for (const auto& word : words)
+      target.nearby += (target.nearby.empty() ? "" : " ") + word.text;
   }
-  constexpr std::uint32_t kZoom = 2; // small interface fonts are misread at their real size
-  if (auto large = resize_bgra(crop, crop.width * kZoom, crop.height * kZoom))
-    target.text = words_at(recognize_words(large.value()), (px - left) * static_cast<double>(kZoom),
-                           (py - top) * static_cast<double>(kZoom));
+  const BgraImage picture = crop_around(screen, px, py, kPictureHalfWidth, kHalfHeight);
+  target.looks_like_image = looks_like_image(picture);
+  if (auto png = encode_png_bytes(picture))
+    target.picture = core::base64::encode(png.value());
   return target;
 }
 

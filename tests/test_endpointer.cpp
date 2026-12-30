@@ -159,3 +159,52 @@ TEST_CASE("the noise floor adapts both ways and is remembered between turns") {
     (void)gate.push(0.5, kChunkMs, kSensitivity);
   CHECK(gate.threshold(kSensitivity) <= 0.12);
 }
+
+TEST_CASE("a voice activity model decides what is speech, whatever the loudness") {
+  SpeechGate gate;
+  Endpointer endpointer({0.015, 480, 150, 200}, gate);
+  for (int i = 0; i < 40; ++i) // a loud keyboard
+    CHECK(endpointer.push(0.2, 32, 0.05) == Event::None);
+  CHECK(endpointer.push(0.004, 32, 0.9) == Event::Start); // a quiet voice
+  for (int i = 0; i < 10; ++i)
+    CHECK(endpointer.push(0.004, 32, 0.4) == Event::None); // still going on, less certain
+  int silent_ms = 0;
+  Event last = Event::None;
+  while (last != Event::End && silent_ms < 2000) {
+    last = endpointer.push(0.2, 32, 0.1); // the noise must not keep the turn open
+    silent_ms += 32;
+  }
+  CHECK(silent_ms == 480);
+}
+
+TEST_CASE("the assistant does not interrupt itself, but the user can") {
+  EchoGuard guard;
+  auto run = [&](double microphone, double playback, bool speech, int chunks) {
+    for (int i = 0; i < chunks; ++i) {
+      if (guard.push(microphone, playback, speech, 32))
+        return true;
+    }
+    return false;
+  };
+  SUBCASE("on loudspeakers") {
+    guard.begin_reply();
+    CHECK_FALSE(run(0.03, 0.1, true, 20));
+    CHECK_FALSE(run(0.045, 0.15, true, 100)); // the echo grows with the playback
+    CHECK_FALSE(run(0.02, 0.0, true, 5));     // and outlasts it a little
+    CHECK_FALSE(run(0.3, 0.1, false, 100));   // a slammed door
+    CHECK_FALSE(run(0.15, 0.1, true, 5));     // a cough
+    CHECK_FALSE(run(0.03, 0.1, true, 20));
+    CHECK(run(0.15, 0.1, true, 10));
+  }
+  SUBCASE("on quiet loudspeakers in a noisy room") {
+    guard.begin_reply();
+    CHECK_FALSE(run(0.004, 0.012, true, 10)); // a soft syllable, mostly room noise
+    CHECK_FALSE(run(0.004, 0.05, true, 100));
+    CHECK(run(0.02, 0.05, true, 10));
+  }
+  SUBCASE("on headphones a quiet voice is enough") {
+    guard.begin_reply();
+    CHECK_FALSE(run(0.001, 0.1, false, 20));
+    CHECK(run(0.02, 0.1, true, 10));
+  }
+}

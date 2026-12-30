@@ -109,7 +109,11 @@ VoiceTurnResult run_voice_turn(const VoiceTurnOptions& options,
 
   // Shared, because the cancellation callback can outlive this call.
   auto sentences = std::make_shared<BoundedQueue<std::string>>(16);
-  auto audio = std::make_shared<BoundedQueue<std::vector<std::uint8_t>>>(3);
+  struct Clip {
+    std::vector<std::uint8_t> wav;
+    std::string text;
+  };
+  auto audio = std::make_shared<BoundedQueue<Clip>>(3);
   cancel.on_cancel([sentences, audio] {
     sentences->close(true);
     audio->close(true);
@@ -138,19 +142,21 @@ VoiceTurnResult run_voice_turn(const VoiceTurnOptions& options,
         if (speech_error.empty())
           speech_error = spoken.error();
       } else if (spoken.value().size() > kWavHeaderBytes) {
-        audio->push(std::move(spoken.value()));
+        audio->push(Clip{std::move(spoken.value()), sentence});
       }
     }
     audio->close(false);
   });
+  std::string played; // like played_audio, read after the playback thread is joined
   std::thread playback([&] {
-    std::vector<std::uint8_t> clip;
+    Clip clip;
     while (audio->pop(clip)) {
       if (!gate.wait(cancel))
         break;
       stage(VoiceTurnStage::Speaking);
       result.played_audio = true; // read after this thread is joined
-      options.play(clip, cancel);
+      played += (played.empty() ? "" : " ") + clip.text;
+      options.play(clip.wav, cancel);
     }
   });
 
@@ -177,7 +183,9 @@ VoiceTurnResult run_voice_turn(const VoiceTurnOptions& options,
     result.error = reply.error().user_message();
   else if (!result.played_audio)
     result.error = speech_error;
-  if (reply)
+  if (cancel.is_cancelled())
+    result.reply = std::move(played);
+  else if (reply)
     result.reply = std::move(reply.value().content);
   return result;
 }

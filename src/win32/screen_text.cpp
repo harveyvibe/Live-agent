@@ -224,7 +224,9 @@ ScreenText read_window_text(HWND window) {
   // text covers the content.
   const std::string& best =
       exact.labels.size() >= exact.document.size() ? exact.labels : exact.document;
-  out.text = best.size() * 2 >= seen.size() ? best : seen;
+  out.accessible = best;
+  out.text_is_accessible = !best.empty() && best.size() * 2 >= seen.size();
+  out.text = out.text_is_accessible ? best : seen;
   return out;
 }
 

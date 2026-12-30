@@ -188,10 +188,14 @@ TEST_CASE("live_profile switches only the bundled local engines") {
   CHECK(live.vad_silence_ms == kLiveSilenceMs);
   CHECK(kLivePauseMs < kLiveSilenceMs);
   CHECK(voice::resolve_tts_target(live, "Xin chào") ==
-        voice::TtsTarget{"piper", "vi", SpeechLanguage::Vietnamese});
+        voice::TtsTarget{"live", "vi", SpeechLanguage::Vietnamese});
   CHECK(voice::resolve_tts_target(live, "Hello there").voice == "en");
   // Same voice for every chunk of a reply, even one without Vietnamese diacritics.
   CHECK(voice::resolve_tts_target(live, "Paris.", SpeechLanguage::Vietnamese).voice == "vi");
+
+  VoiceConfig named;
+  named.tts_voice_vi = "Minh Quân";
+  CHECK(voice::resolve_tts_target(voice::live_profile(named), "Xin chào").voice == "vi:Minh Quân");
 
   VoiceConfig remote;
   remote.stt_base_url = "https://api.openai.com/v1";
@@ -235,6 +239,60 @@ TEST_CASE("with_turn_context names the pointer target and the reply language") {
   CHECK(pointed.find("The mouse pointer is on \"README\". ") != std::string::npos);
   CHECK(pointed.ends_with("(Reply in English.)"));
   CHECK(with_turn_context("this", en, en, std::string(5000, 'x'), "").size() < 400u);
+}
+
+TEST_CASE("a picture under the pointer is told apart from the page around it") {
+  const std::string page = "taoki @justalexoki this just keeps getting better 164.7K Views Post "
+                           "your reply Relevant View quotes";
+  CHECK(voice::points_at_picture("Dec 24 Introducing Opus 5.6 with Safeguards ???", page, true,
+                                 false));
+  CHECK_FALSE(voice::points_at_picture("this just keeps gettlng better", page, true, true));
+  CHECK(voice::points_at_picture("", page, true, true));        // a photo has no words
+  CHECK_FALSE(voice::points_at_picture("", page, true, false)); // neither has a blank margin
+  // An image viewer names only its buttons, so whatever is drawn in it is missing from its text.
+  const std::string viewer = "Zoom in Zoom out Rotate Delete";
+  CHECK(voice::points_at_picture("Introducing Opus with Safeguards", viewer, false, true));
+  CHECK(voice::points_at_picture("Introducing Opus with Safeguards", "", false, true));
+  // The same goes for a terminal, which has no picture.
+  CHECK_FALSE(voice::points_at_picture("cmake build finished without errors", "", false, false));
+  // An English OCR engine drops the diacritics.
+  const std::string news = "Đoạn văn này giới thiệu những thay đổi của phiên bản mới nhất";
+  CHECK_FALSE(voice::points_at_picture("Doan van nay gioi thieu nhung thay doi", news, true, true));
+  // What Windows OCR made of this line on an English machine.
+  CHECK_FALSE(voice::points_at_picture("Doan vän nay nöi vé nhÜng thay ddi mdi cba phän mem",
+                                       "Đoạn văn này nói về những thay đổi mới của phần mềm", true,
+                                       true));
+  CHECK(voice::points_at_picture("Khuyen mai mua he giam gia lon", news, true, false));
+
+  CHECK(voice::asks_about_pointer("ô đầu tiên này nói gì"));
+  CHECK(voice::asks_about_pointer("cái ô đầu tiên"));
+  CHECK(voice::asks_about_pointer("what is this"));
+  CHECK_FALSE(voice::asks_about_pointer("python dùng để làm gì"));
+  CHECK_FALSE(voice::asks_about_pointer("lỗi trong cửa sổ này là gì"));
+  CHECK_FALSE(voice::asks_about_pointer("màn hình này có gì"));
+  CHECK_FALSE(voice::asks_about_pointer("is it raining"));
+  CHECK_FALSE(voice::asks_about_pointer(""));
+  CHECK(voice::may_refer_to_screen("giải thích cho tôi cái ô đầu tiên"));
+  CHECK(voice::may_refer_to_screen("còn ô thứ hai"));
+  CHECK_FALSE(voice::may_refer_to_screen("ô hay thật"));
+  CHECK_FALSE(voice::may_refer_to_screen(""));
+  const auto note = voice::picture_note(" Dec 24 \"Opus\" ", "taoki on X");
+  CHECK(note.find("in the window \"taoki on X\"") != std::string::npos);
+  CHECK(note.find("\"Dec 24  Opus \"") != std::string::npos);
+  CHECK(note.ends_with("]\n\n"));
+  CHECK(voice::picture_note("", "").find("around the pointer") == std::string::npos);
+}
+
+TEST_CASE("a forgotten cancellation callback is dropped and never runs") {
+  const CancellationToken cancel;
+  const auto held = std::make_shared<int>(0);
+  int calls = 0;
+  const auto id = cancel.on_cancel([held, &calls] { calls += 10; });
+  cancel.on_cancel([&calls] { ++calls; });
+  cancel.forget(id);
+  CHECK(held.use_count() == 1);
+  cancel.cancel();
+  CHECK(calls == 1);
 }
 
 TEST_CASE("screen_note hands over the text of the window") {
