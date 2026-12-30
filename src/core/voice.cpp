@@ -457,6 +457,50 @@ std::vector<std::string> lower_words(std::string_view text) {
   return words;
 }
 
+// The word without Vietnamese diacritics, which an English OCR engine does not know.
+std::string fold_diacritics(std::string_view word) {
+  static constexpr struct {
+    std::uint32_t first, last;
+    char base;
+  } kRanges[] = {
+      {0xC0, 0xC5, 'a'},     {0xC8, 0xCB, 'e'},     {0xCC, 0xCF, 'i'},     {0xD2, 0xD6, 'o'},
+      {0xD9, 0xDC, 'u'},     {0xDD, 0xDD, 'y'},     {0xE0, 0xE5, 'a'},     {0xE8, 0xEB, 'e'},
+      {0xEC, 0xEF, 'i'},     {0xF2, 0xF6, 'o'},     {0xF9, 0xFC, 'u'},     {0xFD, 0xFF, 'y'},
+      {0x102, 0x103, 'a'},   {0x110, 0x111, 'd'},   {0x128, 0x129, 'i'},   {0x168, 0x169, 'u'},
+      {0x1A0, 0x1A1, 'o'},   {0x1AF, 0x1B0, 'u'},   {0x1EA0, 0x1EB7, 'a'}, {0x1EB8, 0x1EC7, 'e'},
+      {0x1EC8, 0x1ECB, 'i'}, {0x1ECC, 0x1EE3, 'o'}, {0x1EE4, 0x1EF1, 'u'}, {0x1EF2, 0x1EF9, 'y'}};
+  std::string out;
+  for (std::size_t i = 0; i < word.size();) {
+    const std::size_t from = i;
+    std::uint32_t cp = 0;
+    if (!decode_utf8_codepoint(word, i, cp)) {
+      ++i;
+      continue;
+    }
+    if (cp >= 0x300 && cp <= 0x36F) // a combining mark
+      continue;
+    const auto* range = std::find_if(std::begin(kRanges), std::end(kRanges),
+                                     [cp](const auto& r) { return cp >= r.first && cp <= r.last; });
+    if (range != std::end(kRanges))
+      out.push_back(range->base);
+    else
+      out.append(word.substr(from, i - from));
+  }
+  return out;
+}
+
+// Whether two words are the same but for one wrong, missing or extra character.
+bool nearly_equal(std::string_view a, std::string_view b) {
+  if (a.size() > b.size())
+    std::swap(a, b);
+  if (b.size() - a.size() > 1)
+    return false;
+  const auto start =
+      static_cast<std::size_t>(std::mismatch(a.begin(), a.end(), b.begin()).first - a.begin());
+  return a.substr(std::min(start + (a.size() == b.size()), a.size())) ==
+         b.substr(std::min(start + 1, b.size()));
+}
+
 } // namespace
 
 bool may_refer_to_screen(std::string_view transcript) {
@@ -476,24 +520,51 @@ bool may_refer_to_screen(std::string_view transcript) {
   });
 }
 
-bool points_at_picture(std::string_view nearby_words, std::string_view window_text) {
-  constexpr std::size_t kLongEnough = 3; // shorter words match by accident
-  const auto seen = lower_words(window_text);
+bool asks_about_pointer(std::string_view transcript) {
+  static constexpr std::string_view kWords[] = {
+      "này",   "nầy",    "đây",  "kia",   "đó",    "đấy",   "ấy",    "nó",    "trỏ",
+      "chuột", "hình",   "this", "that",  "these", "those", "here",  "there", "pointing",
+      "mouse", "cursor", "meme", "panel", "comic", "tranh", "truyện"};
+  const auto words = lower_words(transcript);
+  for (std::size_t i = 0; i < words.size(); ++i) {
+    // The question is about more than what is next to the pointer.
+    if (words[i] == "window" || words[i] == "screen" ||
+        (i > 0 && ((words[i - 1] == "cửa" && words[i] == "sổ") ||
+                   (words[i - 1] == "màn" && words[i] == "hình"))))
+      return false;
+  }
+  return std::find(words.begin() + 1, words.end(), "ô") != words.end() ||
+         std::any_of(words.begin(), words.end(), [](const std::string& word) {
+           return std::find(std::begin(kWords), std::end(kWords), word) != std::end(kWords);
+         });
+}
+
+bool points_at_picture(std::string_view nearby_words, std::string_view window_text,
+                       bool looks_like_image) {
+  constexpr std::size_t kLongEnough = 3;   // shorter words match by accident
+  constexpr std::size_t kMayBeMisread = 4; // OCR gets a letter of a word wrong now and then
+  const auto seen = lower_words(fold_diacritics(window_text));
   std::size_t total = 0;
   std::size_t missing = 0;
-  for (const auto& word : lower_words(nearby_words)) {
+  for (const auto& word : lower_words(fold_diacritics(nearby_words))) {
     if (word.size() < kLongEnough)
       continue;
     ++total;
-    missing += std::find(seen.begin(), seen.end(), word) == seen.end();
+    missing += std::none_of(seen.begin(), seen.end(), [&word](const std::string& other) {
+      return word == other || (word.size() >= kMayBeMisread && nearly_equal(word, other));
+    });
   }
-  return total < 3 || missing * 2 > total; // OCR misreads some words of ordinary text
+  // Too few words to tell: a photo, or a blank part of the window.
+  return total < 3 ? looks_like_image : missing * 2 > total;
 }
 
-std::string picture_note(std::string_view nearby_words) {
+std::string picture_note(std::string_view nearby_words, std::string_view window) {
   std::string words = utf8::bounded(utf8::trim_ascii(nearby_words), 400);
   std::replace(words.begin(), words.end(), '"', ' ');
-  std::string out = "[The user points at the attached picture.";
+  std::string out = "[The user points at the attached picture";
+  if (!window.empty())
+    out += ", in the window \"" + utf8::bounded(window, 120) + "\"";
+  out += ".";
   if (!words.empty())
     out += " Printed in it around the pointer: \"" + words + "\".";
   return out + "]\n\n";

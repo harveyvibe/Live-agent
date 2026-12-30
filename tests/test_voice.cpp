@@ -244,17 +244,36 @@ TEST_CASE("with_turn_context names the pointer target and the reply language") {
 TEST_CASE("a picture under the pointer is told apart from the page around it") {
   const std::string page = "taoki @justalexoki this just keeps getting better 164.7K Views Post "
                            "your reply Relevant View quotes";
-  CHECK(voice::points_at_picture("Dec 24 Introducing Opus 5.6 with Safeguards ???", page));
-  CHECK_FALSE(voice::points_at_picture("this just keeps gettlng better", page));
-  CHECK(voice::points_at_picture("", page)); // a photo has no words
+  CHECK(voice::points_at_picture("Dec 24 Introducing Opus 5.6 with Safeguards ???", page, false));
+  CHECK_FALSE(voice::points_at_picture("this just keeps gettlng better", page, true));
+  CHECK(voice::points_at_picture("", page, true));        // a photo has no words
+  CHECK_FALSE(voice::points_at_picture("", page, false)); // neither has a blank margin
+  // An English OCR engine drops the diacritics.
+  const std::string news = "Đoạn văn này giới thiệu những thay đổi của phiên bản mới nhất";
+  CHECK_FALSE(voice::points_at_picture("Doan van nay gioi thieu nhung thay doi", news, true));
+  // What Windows OCR made of this line on an English machine.
+  CHECK_FALSE(voice::points_at_picture("Doan vän nay nöi vé nhÜng thay ddi mdi cba phän mem",
+                                       "Đoạn văn này nói về những thay đổi mới của phần mềm",
+                                       true));
+  CHECK(voice::points_at_picture("Khuyen mai mua he giam gia lon", news, false));
+
+  CHECK(voice::asks_about_pointer("ô đầu tiên này nói gì"));
+  CHECK(voice::asks_about_pointer("cái ô đầu tiên"));
+  CHECK(voice::asks_about_pointer("what is this"));
+  CHECK_FALSE(voice::asks_about_pointer("python dùng để làm gì"));
+  CHECK_FALSE(voice::asks_about_pointer("lỗi trong cửa sổ này là gì"));
+  CHECK_FALSE(voice::asks_about_pointer("màn hình này có gì"));
+  CHECK_FALSE(voice::asks_about_pointer("is it raining"));
+  CHECK_FALSE(voice::asks_about_pointer(""));
   CHECK(voice::may_refer_to_screen("giải thích cho tôi cái ô đầu tiên"));
   CHECK(voice::may_refer_to_screen("còn ô thứ hai"));
   CHECK_FALSE(voice::may_refer_to_screen("ô hay thật"));
   CHECK_FALSE(voice::may_refer_to_screen(""));
-  const auto note = voice::picture_note(" Dec 24 \"Opus\" ");
+  const auto note = voice::picture_note(" Dec 24 \"Opus\" ", "taoki on X");
+  CHECK(note.find("in the window \"taoki on X\"") != std::string::npos);
   CHECK(note.find("\"Dec 24  Opus \"") != std::string::npos);
   CHECK(note.ends_with("]\n\n"));
-  CHECK(voice::picture_note("").find("around the pointer") == std::string::npos);
+  CHECK(voice::picture_note("", "").find("around the pointer") == std::string::npos);
 }
 
 TEST_CASE("screen_note hands over the text of the window") {

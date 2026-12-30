@@ -42,8 +42,20 @@ class TestFastEngines(unittest.TestCase):
         speak = lambda voice, text="Xin chào": manager.synthesize_speech(
             server.SpeechRequestPayload(input=text, model="live", voice=voice))[1]
         with mock.patch.object(server.fast_engines, "is_installed", return_value=True):
-            self.assertEqual(speak("vi"), "piper")  # not loaded yet
-            manager._live_voice_ready = True
+            loading = threading.Event()
+            with mock.patch.object(manager, "warm_up_live_voice", side_effect=loading.set):
+                self.assertEqual(speak("vi"), "piper")  # not loaded yet
+                self.assertTrue(loading.wait(5))
+            with mock.patch.object(manager, "synthesize_vieneu", return_value=b"wav") as vieneu:
+                vieneu.side_effect = RuntimeError("no network")
+                manager.warm_up_live_voice()
+                manager.warm_up_live_voice()  # too soon after the failure
+                self.assertEqual(vieneu.call_count, 1)
+                self.assertFalse(manager._live_voice_ready)
+                vieneu.side_effect = None
+                manager._live_voice_retry_at = 0.0
+                manager.warm_up_live_voice()
+                self.assertTrue(manager._live_voice_ready)
             with mock.patch.object(manager, "synthesize_vieneu", return_value=b"wav") as vieneu:
                 self.assertEqual(speak("vi"), "vieneu")
                 self.assertEqual(vieneu.call_args.args[1], server.LIVE_VIENEU_VOICE)

@@ -558,6 +558,8 @@ void MicrophoneStream::stop() {
     CloseHandle(impl_->stop_event);
     impl_->stop_event = nullptr;
   }
+  std::lock_guard lock(impl_->mutex);
+  impl_->samples = {}; // nothing that was said stays in memory
 }
 
 std::uint64_t MicrophoneStream::position() const {

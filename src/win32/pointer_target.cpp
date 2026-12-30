@@ -8,7 +8,9 @@
 #include <asyncinfo.h>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <inspectable.h>
+#include <numeric>
 #include <roapi.h>
 #include <robuffer.h>
 #include <winstring.h>
@@ -221,6 +223,20 @@ std::vector<OcrWord> recognize_words(const BgraImage& image) {
   return found;
 }
 
+bool looks_like_image(const BgraImage& image) {
+  constexpr std::size_t kFlatColors = 4;
+  constexpr double kFlatShare = 0.85;
+  std::vector<std::size_t> counts(4096); // 4 bits per channel
+  const std::size_t pixels = image.pixels.size() / 4;
+  for (std::size_t i = 0; i < pixels; ++i) {
+    const std::uint8_t* p = image.pixels.data() + i * 4;
+    ++counts[static_cast<std::size_t>((p[0] >> 4) << 8 | (p[1] >> 4) << 4 | p[2] >> 4)];
+  }
+  std::partial_sort(counts.begin(), counts.begin() + kFlatColors, counts.end(), std::greater<>());
+  const auto flat = std::accumulate(counts.begin(), counts.begin() + kFlatColors, std::size_t{0});
+  return static_cast<double>(flat) < kFlatShare * static_cast<double>(pixels);
+}
+
 std::string words_at(const std::vector<OcrWord>& words, double x, double y) {
   auto distance = [](double value, double from, double size) {
     return std::max({from - value, value - (from + size), 0.0});
@@ -328,7 +344,9 @@ PointerTarget read_pointer_target() {
     for (const auto& word : words)
       target.nearby += (target.nearby.empty() ? "" : " ") + word.text;
   }
-  if (auto png = encode_png_bytes(crop_around(screen, px, py, kPictureHalfWidth, kHalfHeight)))
+  const BgraImage picture = crop_around(screen, px, py, kPictureHalfWidth, kHalfHeight);
+  target.looks_like_image = looks_like_image(picture);
+  if (auto png = encode_png_bytes(picture))
     target.picture = core::base64::encode(png.value());
   return target;
 }

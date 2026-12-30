@@ -742,11 +742,12 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
         auto messages = history;
         const bool picture =
             use_live_model && !target.picture.empty() &&
-            (core::voice::may_refer_to_screen(text) || core::voice::asks_about_picture(text)) &&
+            (core::voice::asks_about_pointer(text) || core::voice::asks_about_picture(text)) &&
             core::voice::points_at_picture(target.nearby,
-                                           view.valid() ? view.get().text : std::string());
+                                           view.valid() ? view.get().text : std::string(),
+                                           target.looks_like_image);
         if (picture) {
-          self->message = core::voice::picture_note(target.nearby) +
+          self->message = core::voice::picture_note(target.nearby, target.window) +
                           core::voice::with_turn_context(text, spoken, previous, {}, {});
           messages.push_back(user_message(self->message, target.picture));
           return messages;

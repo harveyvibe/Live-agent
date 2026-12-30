@@ -58,7 +58,7 @@ struct VoiceTurnOptions {
 struct VoiceTurnResult {
   std::string user_text; // empty when nothing intelligible was said
   core::SpeechLanguage language = core::SpeechLanguage::Vietnamese; // what the user spoke
-  std::string reply;
+  std::string reply; // when cancelled, only the part that was played
   std::string error; // a speech failure is reported only when nothing at all could be played
   bool played_audio = false;
 };

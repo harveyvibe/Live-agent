@@ -28,6 +28,7 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 import unicodedata
 import urllib.error
 import urllib.request
@@ -71,6 +72,7 @@ DEFAULT_VIENEU_NANO_STEPS = 8
 DEFAULT_VIENEU_NANO_SWAY = -1.0
 # Half the steps cost some polish but keep a conversation going on a laptop CPU.
 LIVE_VIENEU_STEPS = 4
+LIVE_VIENEU_RETRY_S = 60.0
 LIVE_VIENEU_VOICE = "Trúc Ly"
 
 _CUDA_DLL_HANDLES: list[Any] = []
@@ -685,6 +687,8 @@ class VoiceEngineManager:
         self.fast = fast_engines.FastSpeech(self.models_dir)
         self.voice_activity = fast_engines.VoiceActivity()
         self._live_voice_ready = False
+        self._live_voice_lock = threading.Lock()
+        self._live_voice_retry_at = 0.0
 
     def health(self) -> HealthResponsePayload:
         if self._engines_cache is None:
@@ -1125,9 +1129,22 @@ class VoiceEngineManager:
             return self._vieneu_engine
 
     def warm_up_live_voice(self) -> None:
-        """Load the Vietnamese live voice. Until it is ready, Piper speaks instead."""
-        self.synthesize_vieneu("Xin chào bạn.", LIVE_VIENEU_VOICE, 1.0, LIVE_VIENEU_STEPS)
-        self._live_voice_ready = True
+        """Load the Vietnamese live voice. Until it is ready, Piper speaks instead.
+
+        Does nothing while it is already loading, or shortly after it failed to load.
+        """
+        if not self._live_voice_lock.acquire(blocking=False):
+            return
+        try:
+            if self._live_voice_ready or time.monotonic() < self._live_voice_retry_at:
+                return
+            self.synthesize_vieneu("Xin chào bạn.", LIVE_VIENEU_VOICE, 1.0, LIVE_VIENEU_STEPS)
+            self._live_voice_ready = True
+        except Exception as exc:
+            self._live_voice_retry_at = time.monotonic() + LIVE_VIENEU_RETRY_S
+            LOGGER.warning("VieNeu is unavailable, Piper speaks Vietnamese: %s", exc)
+        finally:
+            self._live_voice_lock.release()
 
     def synthesize_live(self, text: str, voice: str, speed: float) -> Tuple[bytes, str]:
         """Speak one chunk of a live reply. `voice` is "en", "vi" or "vi:<preset name>"."""
@@ -1137,11 +1154,15 @@ class VoiceEngineManager:
         name = name.strip()
         if name.lower() in ("", "auto"):
             name = LIVE_VIENEU_VOICE
-        if language == "vi" and self._live_voice_ready and name.lower() != "piper":
-            try:
-                return self.synthesize_vieneu(text, name, speed, LIVE_VIENEU_STEPS), "vieneu"
-            except Exception as exc:
-                LOGGER.warning("VieNeu failed, Piper speaks this chunk: %s", exc)
+        if language == "vi" and name.lower() != "piper":
+            if self._live_voice_ready:
+                try:
+                    return self.synthesize_vieneu(text, name, speed, LIVE_VIENEU_STEPS), "vieneu"
+                except Exception as exc:
+                    LOGGER.warning("VieNeu failed, Piper speaks this chunk: %s", exc)
+            else:
+                # The server may have been started for something else than live mode.
+                threading.Thread(target=self.warm_up_live_voice, daemon=True).start()
         _require_fast_engine()
         samples, sample_rate = self.fast.synthesize(text, speed, language)
         return encode_pcm16_wav(samples, sample_rate=sample_rate), "piper"
@@ -1426,10 +1447,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 if is_fast_stt_model(preload_model):
                     _require_fast_engine()
                     manager.fast.warm_up()
-                    try:
-                        manager.warm_up_live_voice()
-                    except Exception as exc:
-                        LOGGER.warning("VieNeu is unavailable, Piper speaks Vietnamese: %s", exc)
+                    manager.warm_up_live_voice()
                 else:
                     manager.get_whisper_model(preload_model)
                 LOGGER.info("Background STT warmup finished for '%s'.", preload_model)
