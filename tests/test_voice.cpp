@@ -270,6 +270,9 @@ TEST_CASE("a picture under the pointer is told apart from the page around it") {
   CHECK_FALSE(voice::asks_about_pointer("python dùng để làm gì"));
   CHECK_FALSE(voice::asks_about_pointer("lỗi trong cửa sổ này là gì"));
   CHECK_FALSE(voice::asks_about_pointer("màn hình này có gì"));
+  CHECK(voice::asks_about_pointer("ảnh chụp ở đâu"));
+  CHECK_FALSE(voice::asks_about_pointer("màn hình này có ảnh gì"));
+  CHECK_FALSE(voice::asks_about_pointer("what color is the window"));
   CHECK_FALSE(voice::asks_about_pointer("is it raining"));
   CHECK_FALSE(voice::asks_about_pointer(""));
   CHECK(voice::may_refer_to_screen("giải thích cho tôi cái ô đầu tiên"));

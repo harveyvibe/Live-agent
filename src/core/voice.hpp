@@ -100,7 +100,8 @@ struct TtsTarget {
 // model talks about the pointer whenever it is mentioned, so it must not be in every turn.
 [[nodiscard]] bool may_refer_to_screen(std::string_view transcript);
 
-// Whether a question is about what is next to the pointer, rather than the window or anything else.
+// Whether a question is about what is next to the pointer, such as a picture, rather than the whole
+// screen or window, or anything else.
 [[nodiscard]] bool asks_about_pointer(std::string_view transcript);
 
 // Whether the words seen around the pointer are missing from the text of the window, so that they
