@@ -1,0 +1,39 @@
+{"model": "zipformer", "case": "vi1", "warmup": true, "ms": 408, "text": "thủ đô của việt nam là thành phố nào", "expected": "Thủ đô của Việt Nam là thành phố nào?"}
+{"model": "zipformer", "case": "vi1", "warmup": false, "ms": 375, "text": "thủ đô của việt nam là thành phố nào", "expected": "Thủ đô của Việt Nam là thành phố nào?"}
+{"model": "zipformer", "case": "en1", "warmup": false, "ms": 392, "text": "What is the capital of France?", "expected": "What is the capital of France?"}
+{"model": "zipformer", "case": "vi2", "warmup": false, "ms": 338, "text": "một tuần có bao nhiêu ngày", "expected": "Một tuần có bao nhiêu ngày?"}
+{"model": "zipformer", "case": "en2", "warmup": false, "ms": 380, "text": "How many monitors are in an hour?", "expected": "How many minutes are in an hour?"}
+{"model": "zipformer", "case": "vi3", "warmup": false, "ms": 377, "text": "mặt trời mọc ở hướng nào", "expected": "Mặt trời mọc ở hướng nào?"}
+{"model": "zipformer", "case": "en3", "warmup": false, "ms": 375, "text": "What planet do we live on?", "expected": "What planet do we live on?"}
+{"model": "zipformer", "case": "vi1", "warmup": false, "ms": 399, "text": "thủ đô của việt nam là thành phố nào", "expected": "Thủ đô của Việt Nam là thành phố nào?"}
+{"model": "zipformer", "case": "en1", "warmup": false, "ms": 422, "text": "What is the capital of France?", "expected": "What is the capital of France?"}
+{"model": "zipformer", "case": "vi2", "warmup": false, "ms": 328, "text": "một tuần có bao nhiêu ngày", "expected": "Một tuần có bao nhiêu ngày?"}
+{"model": "zipformer", "case": "en2", "warmup": false, "ms": 400, "text": "How many monitors are in an hour?", "expected": "How many minutes are in an hour?"}
+{"model": "zipformer", "case": "vi3", "warmup": false, "ms": 298, "text": "mặt trời mọc ở hướng nào", "expected": "Mặt trời mọc ở hướng nào?"}
+{"model": "zipformer", "case": "en3", "warmup": false, "ms": 312, "text": "What planet do we live on?", "expected": "What planet do we live on?"}
+{"model": "tiny", "case": "vi1", "warmup": true, "ms": 8969, "text": "Tù đô của Việt Nam là thành phố Nào.", "expected": "Thủ đô của Việt Nam là thành phố nào?"}
+{"model": "tiny", "case": "vi1", "warmup": false, "ms": 376, "text": "Tù đô của Việt Nam là thành phố Nào.", "expected": "Thủ đô của Việt Nam là thành phố nào?"}
+{"model": "tiny", "case": "en1", "warmup": false, "ms": 324, "text": "What is the capital of France?", "expected": "What is the capital of France?"}
+{"model": "tiny", "case": "vi2", "warmup": false, "ms": 350, "text": "Bột tình có bằng dụng này", "expected": "Một tuần có bao nhiêu ngày?"}
+{"model": "tiny", "case": "en2", "warmup": false, "ms": 353, "text": "How many money are in an hour?", "expected": "How many minutes are in an hour?"}
+{"model": "tiny", "case": "vi3", "warmup": false, "ms": 346, "text": "Mát chơi mặc ở hướng nào", "expected": "Mặt trời mọc ở hướng nào?"}
+{"model": "tiny", "case": "en3", "warmup": false, "ms": 321, "text": "What planet do we live on?", "expected": "What planet do we live on?"}
+{"model": "tiny", "case": "vi1", "warmup": false, "ms": 367, "text": "Tù đô của Việt Nam là thành phố Nào.", "expected": "Thủ đô của Việt Nam là thành phố nào?"}
+{"model": "tiny", "case": "en1", "warmup": false, "ms": 364, "text": "What is the capital of France?", "expected": "What is the capital of France?"}
+{"model": "tiny", "case": "vi2", "warmup": false, "ms": 334, "text": "Bột tình có bằng dụng này", "expected": "Một tuần có bao nhiêu ngày?"}
+{"model": "tiny", "case": "en2", "warmup": false, "ms": 327, "text": "How many money are in an hour?", "expected": "How many minutes are in an hour?"}
+{"model": "tiny", "case": "vi3", "warmup": false, "ms": 357, "text": "Mát chơi mặc ở hướng nào", "expected": "Mặt trời mọc ở hướng nào?"}
+{"model": "tiny", "case": "en3", "warmup": false, "ms": 311, "text": "What planet do we live on?", "expected": "What planet do we live on?"}
+{"model": "base", "case": "vi1", "warmup": true, "ms": 1887, "text": "Tôi đâu của Việt Nam là thành phố nào?", "expected": "Thủ đô của Việt Nam là thành phố nào?"}
+{"model": "base", "case": "vi1", "warmup": false, "ms": 529, "text": "Tôi đâu của Việt Nam là thành phố nào?", "expected": "Thủ đô của Việt Nam là thành phố nào?"}
+{"model": "base", "case": "en1", "warmup": false, "ms": 512, "text": "What is the capital of friends?", "expected": "What is the capital of France?"}
+{"model": "base", "case": "vi2", "warmup": false, "ms": 570, "text": "1 tuần có bằng dùng này.", "expected": "Một tuần có bao nhiêu ngày?"}
+{"model": "base", "case": "en2", "warmup": false, "ms": 563, "text": "How many money are in an hour?", "expected": "How many minutes are in an hour?"}
+{"model": "base", "case": "vi3", "warmup": false, "ms": 546, "text": "Mặt chơi mặc ở hướng nào.", "expected": "Mặt trời mọc ở hướng nào?"}
+{"model": "base", "case": "en3", "warmup": false, "ms": 531, "text": "What planet do we live on?", "expected": "What planet do we live on?"}
+{"model": "base", "case": "vi1", "warmup": false, "ms": 641, "text": "Tôi đâu của Việt Nam là thành phố nào?", "expected": "Thủ đô của Việt Nam là thành phố nào?"}
+{"model": "base", "case": "en1", "warmup": false, "ms": 584, "text": "What is the capital of friends?", "expected": "What is the capital of France?"}
+{"model": "base", "case": "vi2", "warmup": false, "ms": 643, "text": "1 tuần có bằng dùng này.", "expected": "Một tuần có bao nhiêu ngày?"}
+{"model": "base", "case": "en2", "warmup": false, "ms": 589, "text": "How many money are in an hour?", "expected": "How many minutes are in an hour?"}
+{"model": "base", "case": "vi3", "warmup": false, "ms": 639, "text": "Mặt chơi mặc ở hướng nào.", "expected": "Mặt trời mọc ở hướng nào?"}
+{"model": "base", "case": "en3", "warmup": false, "ms": 551, "text": "What planet do we live on?", "expected": "What planet do we live on?"}
