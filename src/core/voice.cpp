@@ -539,11 +539,11 @@ bool asks_about_pointer(std::string_view transcript) {
          });
 }
 
-bool points_at_picture(std::string_view nearby_words, std::string_view window_text,
-                       bool looks_like_image) {
+bool points_at_picture(std::string_view nearby_words, std::string_view accessible_text,
+                       bool covers_content, bool looks_like_image) {
   constexpr std::size_t kLongEnough = 3;   // shorter words match by accident
   constexpr std::size_t kMayBeMisread = 4; // OCR gets a letter of a word wrong now and then
-  const auto seen = lower_words(fold_diacritics(window_text));
+  const auto seen = lower_words(fold_diacritics(accessible_text));
   std::size_t total = 0;
   std::size_t missing = 0;
   for (const auto& word : lower_words(fold_diacritics(nearby_words))) {
@@ -554,8 +554,11 @@ bool points_at_picture(std::string_view nearby_words, std::string_view window_te
       return word == other || (word.size() >= kMayBeMisread && nearly_equal(word, other));
     });
   }
-  // Too few words to tell: a photo, or a blank part of the window.
-  return total < 3 ? looks_like_image : missing * 2 > total;
+  if (total >= 3 && missing * 2 <= total)
+    return false;
+  // Too few words to tell a photo from a blank part of the window, or a window that says little
+  // about its content, such as an image viewer or a terminal.
+  return total >= 3 && covers_content ? true : looks_like_image;
 }
 
 std::string picture_note(std::string_view nearby_words, std::string_view window) {

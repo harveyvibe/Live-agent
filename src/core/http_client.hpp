@@ -22,12 +22,12 @@ public:
     if (!state_)
       return;
     state_->cancelled.store(true, std::memory_order_release);
-    std::vector<std::function<void()>> cbs;
+    std::vector<std::pair<std::uint64_t, std::function<void()>>> cbs;
     {
       std::lock_guard<std::mutex> lock(state_->mutex);
       cbs = std::move(state_->callbacks);
     }
-    for (auto& cb : cbs) {
+    for (auto& [id, cb] : cbs) {
       if (cb)
         cb();
     }
@@ -37,27 +37,40 @@ public:
     return state_ && state_->cancelled.load(std::memory_order_acquire);
   }
 
-  void on_cancel(std::function<void()> callback) const {
+  // Returns an id for forget(), which something shorter-lived than the token should call, or the
+  // callback is kept as long as the token.
+  std::uint64_t on_cancel(std::function<void()> callback) const {
     if (!state_ || !callback)
-      return;
+      return 0;
+    std::uint64_t id = 0;
     bool run_now = false;
     {
       std::lock_guard<std::mutex> lock(state_->mutex);
       if (state_->cancelled.load(std::memory_order_acquire)) {
         run_now = true;
       } else {
-        state_->callbacks.push_back(std::move(callback));
+        id = ++state_->last_id;
+        state_->callbacks.emplace_back(id, std::move(callback));
       }
     }
     if (run_now)
       callback();
+    return id;
+  }
+
+  void forget(std::uint64_t id) const {
+    if (!state_)
+      return;
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    std::erase_if(state_->callbacks, [id](const auto& entry) { return entry.first == id; });
   }
 
 private:
   struct State {
     std::atomic<bool> cancelled{false};
     std::mutex mutex;
-    std::vector<std::function<void()>> callbacks;
+    std::vector<std::pair<std::uint64_t, std::function<void()>>> callbacks;
+    std::uint64_t last_id = 0;
   };
 
   std::shared_ptr<State> state_;

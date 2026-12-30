@@ -104,8 +104,10 @@ struct TtsTarget {
 [[nodiscard]] bool asks_about_pointer(std::string_view transcript);
 
 // Whether the words seen around the pointer are missing from the text of the window, so that they
-// must be part of a picture. With hardly any words, as on a photo, `looks_like_image` decides.
-[[nodiscard]] bool points_at_picture(std::string_view nearby_words, std::string_view window_text,
+// must be part of a picture. `accessible_text` is what the window itself says; without
+// `covers_content`, or with hardly any words, as on a photo, `looks_like_image` decides.
+[[nodiscard]] bool points_at_picture(std::string_view nearby_words,
+                                     std::string_view accessible_text, bool covers_content,
                                      bool looks_like_image);
 
 // Introduces a picture the user points at; goes before the question, in place of screen_note. A

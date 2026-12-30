@@ -30,7 +30,8 @@ struct OcrWord {
 // In-process Windows OCR with word positions, in image pixels. Empty when OCR is unavailable.
 [[nodiscard]] std::vector<OcrWord> recognize_words(const BgraImage& image);
 
-// Whether an area shows a photo or drawing: a few flat colors cover almost all of an interface.
+// Whether an area shows a photo or drawing. Letters are so thin that a background shows through
+// everywhere in an interface, but not in a picture.
 [[nodiscard]] bool looks_like_image(const BgraImage& image);
 
 // The run of words on one line that is closest to a point, or "" when nothing is near it.

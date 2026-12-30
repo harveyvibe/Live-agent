@@ -11,6 +11,9 @@ namespace templlm::win32 {
 struct ScreenText {
   std::string window; // title; may be empty
   std::string text;   // one screen line per line; empty when nothing could be read
+  // What the window itself says, without words that are only drawn, such as those in a picture.
+  std::string accessible;
+  bool text_is_accessible = false; // otherwise `text` was read from the pixels, pictures included
 };
 
 // Asks the window itself first, which is exact in every language, and falls back to Windows OCR.

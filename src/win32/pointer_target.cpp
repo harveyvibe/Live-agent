@@ -8,9 +8,7 @@
 #include <asyncinfo.h>
 #include <cmath>
 #include <cstring>
-#include <functional>
 #include <inspectable.h>
-#include <numeric>
 #include <roapi.h>
 #include <robuffer.h>
 #include <winstring.h>
@@ -224,17 +222,51 @@ std::vector<OcrWord> recognize_words(const BgraImage& image) {
 }
 
 bool looks_like_image(const BgraImage& image) {
-  constexpr std::size_t kFlatColors = 4;
-  constexpr double kFlatShare = 0.85;
-  std::vector<std::size_t> counts(4096); // 4 bits per channel
-  const std::size_t pixels = image.pixels.size() / 4;
-  for (std::size_t i = 0; i < pixels; ++i) {
-    const std::uint8_t* p = image.pixels.data() + i * 4;
-    ++counts[static_cast<std::size_t>((p[0] >> 4) << 8 | (p[1] >> 4) << 4 | p[2] >> 4)];
+  constexpr std::size_t kBlock = 8;
+  constexpr double kSurfaceBlocks = 0.05; // plain blocks of one color that make it a background
+  constexpr double kSurfacePixels = 0.25; // for dense text, which leaves no block plain
+  constexpr double kPictureBlocks = 0.015;
+  constexpr std::size_t kColors = 4096; // 4 bits per channel
+  const std::size_t columns = image.width / kBlock;
+  const std::size_t rows = image.height / kBlock;
+  const auto blocks = static_cast<double>(columns * rows);
+  if (blocks == 0 || image.pixels.size() != std::size_t{image.width} * image.height * 4)
+    return false;
+
+  auto color_at = [&image](std::size_t block_x, std::size_t block_y, std::size_t i) {
+    const std::size_t x = block_x * kBlock + i % kBlock;
+    const std::size_t y = block_y * kBlock + i / kBlock;
+    const std::uint8_t* p = image.pixels.data() + (y * image.width + x) * 4;
+    return static_cast<std::size_t>((p[0] >> 4) << 8 | (p[1] >> 4) << 4 | p[2] >> 4);
+  };
+  std::vector<std::size_t> pixels(kColors);
+  std::vector<std::size_t> plain(kColors);
+  for (std::size_t y = 0; y < rows; ++y) {
+    for (std::size_t x = 0; x < columns; ++x) {
+      const std::size_t first = color_at(x, y, 0);
+      bool same = true;
+      for (std::size_t i = 0; i < kBlock * kBlock; ++i) {
+        const std::size_t color = color_at(x, y, i);
+        ++pixels[color];
+        same = same && color == first;
+      }
+      plain[first] += same;
+    }
   }
-  std::partial_sort(counts.begin(), counts.begin() + kFlatColors, counts.end(), std::greater<>());
-  const auto flat = std::accumulate(counts.begin(), counts.begin() + kFlatColors, std::size_t{0});
-  return static_cast<double>(flat) < kFlatShare * static_cast<double>(pixels);
+  auto is_surface = [&](std::size_t color) {
+    return static_cast<double>(plain[color]) >= kSurfaceBlocks * blocks ||
+           static_cast<double>(pixels[color]) >= kSurfacePixels * blocks * kBlock * kBlock;
+  };
+  std::size_t covered = 0;
+  for (std::size_t y = 0; y < rows; ++y) {
+    for (std::size_t x = 0; x < columns; ++x) {
+      bool background = false;
+      for (std::size_t i = 0; i < kBlock * kBlock && !background; ++i)
+        background = is_surface(color_at(x, y, i));
+      covered += !background;
+    }
+  }
+  return static_cast<double>(covered) >= kPictureBlocks * blocks;
 }
 
 std::string words_at(const std::vector<OcrWord>& words, double x, double y) {

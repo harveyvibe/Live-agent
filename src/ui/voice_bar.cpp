@@ -694,8 +694,9 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
 
     std::string frame; // screen as it was when the user started talking
     struct ScreenView {
-      std::string note; // for the model
-      std::string text;
+      std::string note;       // for the model
+      std::string accessible; // see win32::ScreenText
+      bool text_is_accessible = false;
     };
     std::shared_future<ScreenView> screen_view; // the same as text
     auto note_of = [](const std::shared_future<ScreenView>& view) {
@@ -740,11 +741,11 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
         if (pointer.valid())
           target = pointer.get();
         auto messages = history;
+        const ScreenView seen = view.valid() ? view.get() : ScreenView{};
         const bool picture =
             use_live_model && !target.picture.empty() &&
             (core::voice::asks_about_pointer(text) || core::voice::asks_about_picture(text)) &&
-            core::voice::points_at_picture(target.nearby,
-                                           view.valid() ? view.get().text : std::string(),
+            core::voice::points_at_picture(target.nearby, seen.accessible, seen.text_is_accessible,
                                            target.looks_like_image);
         if (picture) {
           self->message = core::voice::picture_note(target.nearby, target.window) +
@@ -844,7 +845,7 @@ void VoiceBar::session_loop_main(core::SettingsSnapshot snap,
             screen_view = std::async(std::launch::async, [] {
                             auto seen = win32::read_screen_text();
                             return ScreenView{core::voice::screen_note(seen.window, seen.text),
-                                              std::move(seen.text)};
+                                              std::move(seen.accessible), seen.text_is_accessible};
                           }).share();
           }
           if (!use_live_model)
