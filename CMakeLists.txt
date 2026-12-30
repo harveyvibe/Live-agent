@@ -134,6 +134,10 @@ if(TEMPLLM_BUILD_APP)
   )
   templlm_set_warnings(templlm_win32)
 
+  add_executable(voice_bench EXCLUDE_FROM_ALL experiments/voicebench/native.cpp)
+  target_link_libraries(voice_bench PRIVATE templlm_win32)
+  templlm_set_warnings(voice_bench)
+
   # Native Win32 UI executable.
   add_executable(templlm WIN32
     src/ui/theme.cpp

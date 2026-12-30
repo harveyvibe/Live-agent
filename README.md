@@ -27,6 +27,8 @@ The local speech server uses `http://127.0.0.1:31700/v1`. Set `VOICE_PORT` befor
 
 ## Build and test
 
+For the optional Pipecat experiment, see the [Windows replay guide](experiments/voicebench/README.md) and [laptop results](experiments/voicebench/RESULTS.md). It uses a separate Python environment and leaves the app's voice settings unchanged.
+
 Use CMake, Ninja and MinGW-w64 UCRT64 with clang-format. A Visual Studio x64 tools prompt can use the `windows-msvc-release` preset instead.
 
 ~~~powershell

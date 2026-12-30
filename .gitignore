@@ -30,3 +30,6 @@ __pycache__/
 *.pyc
 
 .worktrees/
+
+# Pinned local fork, provisioned by experiments/voicebench
+/experiments/pipecat/
