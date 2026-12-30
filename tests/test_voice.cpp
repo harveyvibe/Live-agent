@@ -188,10 +188,14 @@ TEST_CASE("live_profile switches only the bundled local engines") {
   CHECK(live.vad_silence_ms == kLiveSilenceMs);
   CHECK(kLivePauseMs < kLiveSilenceMs);
   CHECK(voice::resolve_tts_target(live, "Xin chào") ==
-        voice::TtsTarget{"piper", "vi", SpeechLanguage::Vietnamese});
+        voice::TtsTarget{"live", "vi", SpeechLanguage::Vietnamese});
   CHECK(voice::resolve_tts_target(live, "Hello there").voice == "en");
   // Same voice for every chunk of a reply, even one without Vietnamese diacritics.
   CHECK(voice::resolve_tts_target(live, "Paris.", SpeechLanguage::Vietnamese).voice == "vi");
+
+  VoiceConfig named;
+  named.tts_voice_vi = "Minh Quân";
+  CHECK(voice::resolve_tts_target(voice::live_profile(named), "Xin chào").voice == "vi:Minh Quân");
 
   VoiceConfig remote;
   remote.stt_base_url = "https://api.openai.com/v1";
@@ -235,6 +239,22 @@ TEST_CASE("with_turn_context names the pointer target and the reply language") {
   CHECK(pointed.find("The mouse pointer is on \"README\". ") != std::string::npos);
   CHECK(pointed.ends_with("(Reply in English.)"));
   CHECK(with_turn_context("this", en, en, std::string(5000, 'x'), "").size() < 400u);
+}
+
+TEST_CASE("a picture under the pointer is told apart from the page around it") {
+  const std::string page = "taoki @justalexoki this just keeps getting better 164.7K Views Post "
+                           "your reply Relevant View quotes";
+  CHECK(voice::points_at_picture("Dec 24 Introducing Opus 5.6 with Safeguards ???", page));
+  CHECK_FALSE(voice::points_at_picture("this just keeps gettlng better", page));
+  CHECK(voice::points_at_picture("", page)); // a photo has no words
+  CHECK(voice::may_refer_to_screen("giải thích cho tôi cái ô đầu tiên"));
+  CHECK(voice::may_refer_to_screen("còn ô thứ hai"));
+  CHECK_FALSE(voice::may_refer_to_screen("ô hay thật"));
+  CHECK_FALSE(voice::may_refer_to_screen(""));
+  const auto note = voice::picture_note(" Dec 24 \"Opus\" ");
+  CHECK(note.find("\"Dec 24  Opus \"") != std::string::npos);
+  CHECK(note.ends_with("]\n\n"));
+  CHECK(voice::picture_note("").find("around the pointer") == std::string::npos);
 }
 
 TEST_CASE("screen_note hands over the text of the window") {

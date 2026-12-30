@@ -12,6 +12,10 @@ namespace templlm::win32 {
 struct PointerTarget {
   std::string text;   // the words under or right next to the pointer; may be empty
   std::string window; // title of the window under the pointer; may be empty
+  std::string nearby; // all words in a wider area around the pointer, line by line
+  // That area at its real size as base64 PNG. A small vision model can read it, while a whole
+  // screen shrunk to its input size is a blur.
+  std::string picture;
 };
 
 struct OcrWord {
@@ -28,7 +32,7 @@ struct OcrWord {
 // The run of words on one line that is closest to a point, or "" when nothing is near it.
 [[nodiscard]] std::string words_at(const std::vector<OcrWord>& words, double x, double y);
 
-// Takes around 0.1 s. Must not run on a UI thread.
+// Takes around 0.2 s. Must not run on a UI thread.
 [[nodiscard]] PointerTarget read_pointer_target();
 
 } // namespace templlm::win32

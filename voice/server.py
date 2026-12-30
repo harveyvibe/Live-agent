@@ -69,6 +69,9 @@ DEFAULT_SAMPLE_RATE = 24000
 DEFAULT_VIENEU_MODE = "v3nano"
 DEFAULT_VIENEU_NANO_STEPS = 8
 DEFAULT_VIENEU_NANO_SWAY = -1.0
+# Half the steps cost some polish but keep a conversation going on a laptop CPU.
+LIVE_VIENEU_STEPS = 4
+LIVE_VIENEU_VOICE = "Trúc Ly"
 
 _CUDA_DLL_HANDLES: list[Any] = []
 _CUDA_DLL_PRELOADED: list[Any] = []
@@ -396,6 +399,9 @@ def resolve_tts_engine(model: str, text: str) -> str:
     if normalized_model == "piper":
         # Explicit only; `voice` selects the language ("vi" or "en").
         return "piper"
+    if normalized_model == "live":
+        # VieNeu for Vietnamese, Piper for English and as the fallback; see synthesize_live.
+        return "live"
     if normalized_model in ("", "auto", "tts-1", "tts-1-hd"):
         return "vieneu" if contains_vietnamese(text) else "kokoro"
     if (
@@ -411,7 +417,7 @@ def resolve_tts_engine(model: str, text: str) -> str:
     ):
         return "kokoro"
     raise BadRequestError(
-        f"Unsupported TTS model '{model}'. Expected 'auto', 'piper', 'vieneu', or 'kokoro'."
+        f"Unsupported TTS model '{model}'. Expected 'auto', 'live', 'piper', 'vieneu', or 'kokoro'."
     )
 
 
@@ -677,6 +683,8 @@ class VoiceEngineManager:
         self._vieneu_engine: Any = None
         self._engines_cache: Optional[Dict[str, bool]] = None
         self.fast = fast_engines.FastSpeech(self.models_dir)
+        self.voice_activity = fast_engines.VoiceActivity()
+        self._live_voice_ready = False
 
     def health(self) -> HealthResponsePayload:
         if self._engines_cache is None:
@@ -1116,7 +1124,31 @@ class VoiceEngineManager:
             self._vieneu_engine = self._load_vieneu_engine()
             return self._vieneu_engine
 
-    def synthesize_vieneu(self, text: str, voice: str = "", speed: float = 1.0) -> bytes:
+    def warm_up_live_voice(self) -> None:
+        """Load the Vietnamese live voice. Until it is ready, Piper speaks instead."""
+        self.synthesize_vieneu("Xin chào bạn.", LIVE_VIENEU_VOICE, 1.0, LIVE_VIENEU_STEPS)
+        self._live_voice_ready = True
+
+    def synthesize_live(self, text: str, voice: str, speed: float) -> Tuple[bytes, str]:
+        """Speak one chunk of a live reply. `voice` is "en", "vi" or "vi:<preset name>"."""
+        language, _, name = voice.strip().partition(":")
+        if language not in ("vi", "en"):
+            language = "vi" if contains_vietnamese(text) else "en"
+        name = name.strip()
+        if name.lower() in ("", "auto"):
+            name = LIVE_VIENEU_VOICE
+        if language == "vi" and self._live_voice_ready and name.lower() != "piper":
+            try:
+                return self.synthesize_vieneu(text, name, speed, LIVE_VIENEU_STEPS), "vieneu"
+            except Exception as exc:
+                LOGGER.warning("VieNeu failed, Piper speaks this chunk: %s", exc)
+        _require_fast_engine()
+        samples, sample_rate = self.fast.synthesize(text, speed, language)
+        return encode_pcm16_wav(samples, sample_rate=sample_rate), "piper"
+
+    def synthesize_vieneu(
+        self, text: str, voice: str = "", speed: float = 1.0, steps: Optional[int] = None
+    ) -> bytes:
         engine = self.get_vieneu_engine()
         requested_voice = voice.strip()
 
@@ -1147,6 +1179,8 @@ class VoiceEngineManager:
             kwargs["voice"] = preset_voice
         if speed != 1.0 and _accepts_kwarg(infer_fn, "speed"):
             kwargs["speed"] = float(speed)
+        if steps is not None and _accepts_kwarg(infer_fn, "steps"):
+            kwargs["steps"] = steps
         if _accepts_kwarg(infer_fn, "sway"):
             kwargs["sway"] = DEFAULT_VIENEU_NANO_SWAY
         if _accepts_kwarg(infer_fn, "apply_watermark"):
@@ -1173,6 +1207,8 @@ class VoiceEngineManager:
     def synthesize_speech(self, payload: SpeechRequestPayload) -> Tuple[bytes, str]:
         payload.validate()
         engine_name = resolve_tts_engine(payload.model, payload.input)
+        if engine_name == "live":
+            return self.synthesize_live(payload.input, payload.voice, float(payload.speed))
         if engine_name == "piper":
             _require_fast_engine()
             # The voice names the language, because a chunk of a reply can lack diacritics.
@@ -1278,6 +1314,18 @@ def create_app(
             return PlainTextResponse(content=text, media_type="text/plain; charset=utf-8")
         return JSONResponse(content=TranscriptionResponsePayload(text=text).to_dict())
 
+    @fastapi_app.post("/v1/audio/vad")
+    async def audio_vad(request: Request, session: str = "") -> Any:
+        """Speech probability per 32 ms of raw 16 kHz mono PCM16; state is kept per session."""
+        pcm = await request.body()
+        if not session or len(pcm) % 2:
+            raise BadRequestError("Expected ?session=<id> and a body of 16-bit samples.")
+        try:
+            scores = await asyncio.to_thread(engine_manager.voice_activity.push, session, pcm)
+        except (ImportError, RuntimeError) as exc:
+            raise EngineUnavailableError(f"Voice activity detection is unavailable: {exc}") from exc
+        return JSONResponse(content={"speech": scores})
+
     @fastapi_app.post("/v1/audio/speech")
     async def audio_speech(body: SpeechRequestModel) -> Any:
         raw_dict = body.model_dump() if hasattr(body, "model_dump") else body.dict()
@@ -1326,6 +1374,13 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 app = create_app() if (_FASTAPI_AVAILABLE and __name__ != "__main__") else None
 
 
+class _QuietVad(logging.Filter):
+    """The microphone is checked about ten times a second, which would drown the access log."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return "/v1/audio/vad" not in record.getMessage()
+
+
 def _raise_priority() -> None:
     """Keep speech responsive while something else, such as a build, saturates the CPU."""
     if sys.platform != "win32":
@@ -1371,6 +1426,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 if is_fast_stt_model(preload_model):
                     _require_fast_engine()
                     manager.fast.warm_up()
+                    try:
+                        manager.warm_up_live_voice()
+                    except Exception as exc:
+                        LOGGER.warning("VieNeu is unavailable, Piper speaks Vietnamese: %s", exc)
                 else:
                     manager.get_whisper_model(preload_model)
                 LOGGER.info("Background STT warmup finished for '%s'.", preload_model)
@@ -1380,6 +1439,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         threading.Thread(target=_warmup, name="stt-warmup", daemon=True).start()
 
     _raise_priority()
+    logging.getLogger("uvicorn.access").addFilter(_QuietVad())
     server_app = create_app(models_dir=models_path, manager=manager)
     uvicorn.run(server_app, host=args.host, port=args.port)
     return 0

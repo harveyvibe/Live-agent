@@ -92,6 +92,7 @@ private:
   bool drag_override_ = false;
   std::atomic<bool> mic_muted_{false};
   std::atomic<float> audio_level_{0.0f};
+  std::atomic<std::uint64_t> barge_position_{0}; // where in the microphone stream the user cut in
   float bar_heights_[11]{};
   std::uint32_t anim_tick_ = 0;
 
@@ -101,6 +102,7 @@ private:
   core::CancellationToken turn_cancel_;
   std::thread session_thread_;
 
+  win32::MicrophoneStream microphone_; // before the monitor, which reads from it
   win32::AudioRecorder recorder_;
   win32::AudioPlayer player_;
   win32::BargeInMonitor barge_monitor_;

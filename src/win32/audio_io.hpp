@@ -7,18 +7,27 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
 namespace templlm::win32 {
 
+inline constexpr std::uint32_t kMicrophoneRate = 16000; // Hz, mono
+
+// Returns how likely each 512 samples of consecutive audio are to be speech, or nothing when it
+// cannot tell right now.
+using SpeechDetector =
+    std::function<std::optional<std::vector<float>>(std::span<const std::int16_t>)>;
+
 struct VadOptions {
-  std::uint32_t sample_rate = 16000;
   std::uint32_t silence_ms = 900;
   std::uint32_t min_speech_ms = 150;   // anything shorter is a click, and is ignored
   std::uint32_t max_record_ms = 30000; // longest utterance, and longest wait for one
+  SpeechDetector detector;             // without one, loudness alone decides what is speech
   double energy_threshold = 0.015;
-  std::uint32_t pre_roll_ms = 300;
+  std::optional<std::uint64_t> start_at; // stream position to listen from; default: now
+  std::uint32_t pre_roll_ms = 400;
   // When non-zero, on_pause fires once per pause of this length and on_resume if speech continues.
   // Both run on the capture thread and must return quickly.
   std::uint32_t pause_ms = 0;
@@ -28,7 +37,6 @@ struct VadOptions {
 
 struct RecordedAudio {
   std::vector<std::int16_t> samples;
-  std::uint32_t sample_rate = 16000;
   bool speech_detected = false;
   bool has_signal = false; // false when the device delivered nothing but digital silence
 };
@@ -48,9 +56,34 @@ bool unmute_default_microphone();
 // interrupts other apps that record, so only call it once the engine is known to be stuck.
 bool restart_microphone_stream();
 
-// Records a single voice utterance from the default Windows audio input device
-// using energy-based VAD that adapts to background noise, with pre-roll buffering and cancellation
-// support.
+// The default microphone, open for a whole conversation. A thread with audio priority moves the
+// sound into memory, so that a busy CPU delays the conversation instead of tearing holes into it.
+class MicrophoneStream {
+public:
+  MicrophoneStream();
+  ~MicrophoneStream();
+  MicrophoneStream(const MicrophoneStream&) = delete;
+  MicrophoneStream& operator=(const MicrophoneStream&) = delete;
+
+  // Does nothing while the stream runs on the current default device.
+  [[nodiscard]] core::Result<void> start();
+  void stop();
+
+  // Samples captured so far; the position of the next one.
+  [[nodiscard]] std::uint64_t position() const;
+  // Waits for `count` samples from `position` on and moves it past them. Empty after a timeout, an
+  // error once the stream has ended. Audio that is no longer in memory is skipped.
+  [[nodiscard]] core::Result<std::vector<std::int16_t>>
+  read(std::uint64_t& position, std::size_t count, std::uint32_t timeout_ms);
+  // Holes in the audio since the last call.
+  [[nodiscard]] std::uint32_t take_dropouts();
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+// Takes single utterances, with a pre-roll, out of the microphone stream.
 class AudioRecorder {
 public:
   AudioRecorder() = default;
@@ -60,7 +93,8 @@ public:
   AudioRecorder& operator=(const AudioRecorder&) = delete;
 
   [[nodiscard]] core::Result<RecordedAudio>
-  record_utterance(const VadOptions& opts, const core::CancellationToken& cancel,
+  record_utterance(MicrophoneStream& microphone, const VadOptions& opts,
+                   const core::CancellationToken& cancel,
                    const std::function<void(float)>& on_level = {},
                    const std::function<void()>& on_speech_start = {});
 
@@ -68,8 +102,7 @@ private:
   core::voice::SpeechGate gate_; // the noise level learned in one turn helps the next
 };
 
-// Lightweight background microphone monitor that fires a callback when sustained
-// RMS exceeds the configured threshold (e.g. ~180ms) for voice barge-in.
+// Listens while the assistant speaks and reports when the user talks over it.
 class BargeInMonitor {
 public:
   BargeInMonitor();
@@ -78,9 +111,11 @@ public:
   BargeInMonitor(const BargeInMonitor&) = delete;
   BargeInMonitor& operator=(const BargeInMonitor&) = delete;
 
-  [[nodiscard]] core::Result<void> start(double energy_threshold, std::function<void()> on_barge_in,
-                                         std::uint32_t sustain_ms = 180,
-                                         std::uint32_t sample_rate = 16000);
+  // `on_barge_in` runs on the monitor's thread with the stream position reached. The microphone
+  // must outlive the monitor.
+  [[nodiscard]] core::Result<void> start(MicrophoneStream& microphone, SpeechDetector detector,
+                                         double sensitivity, std::function<float()> playback_level,
+                                         std::function<void(std::uint64_t)> on_barge_in);
 
   void stop();
   [[nodiscard]] bool is_running() const noexcept;

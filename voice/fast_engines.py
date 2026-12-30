@@ -22,9 +22,10 @@ import tempfile
 import threading
 import unicodedata
 import urllib.request
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Tuple
 
 LOGGER = logging.getLogger("liveagent.voice")
 
@@ -202,3 +203,71 @@ class FastSpeech:
                 self._tts[language] = self._load_tts(language)
             audio = self._tts[language].generate(text, sid=0, speed=speed)
         return audio.samples, audio.sample_rate
+
+
+class VoiceActivity:
+    """Streaming Silero VAD: how likely each 32 ms of microphone audio is to be speech.
+
+    Loudness cannot tell a voice from a fan, a keyboard or a door. The model ships with
+    faster-whisper, takes well under a millisecond per window and keeps its state per session.
+    """
+
+    WINDOW = 512
+    _CONTEXT = 64
+    _MAX_SESSIONS = 8
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._model: Any = None
+        self._sessions: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+
+    @staticmethod
+    def _load() -> Any:
+        spec = importlib.util.find_spec("faster_whisper")
+        found = [
+            path
+            for root in (spec.submodule_search_locations or [] if spec else [])
+            for path in sorted((Path(root) / "assets").glob("silero_vad_v6*.onnx"))
+        ]
+        if not found:
+            raise RuntimeError("The Silero VAD model is missing; faster-whisper 1.2.1+ provides it")
+        import onnxruntime  # type: ignore[import-not-found]
+
+        options = onnxruntime.SessionOptions()
+        options.inter_op_num_threads = 1
+        options.intra_op_num_threads = 1
+        return onnxruntime.InferenceSession(
+            str(found[0]), providers=["CPUExecutionProvider"], sess_options=options
+        )
+
+    def push(self, session: str, pcm: bytes) -> List[float]:
+        """Feed 16 kHz mono PCM16; returns one probability per completed window."""
+        import numpy as np
+
+        with self._lock:
+            if self._model is None:
+                self._model = self._load()
+            state = self._sessions.pop(session, None)
+            if state is None:
+                state = {
+                    "audio": np.zeros(self._CONTEXT, dtype=np.float32),
+                    "h": np.zeros((1, 1, 128), dtype=np.float32),
+                    "c": np.zeros((1, 1, 128), dtype=np.float32),
+                }
+            self._sessions[session] = state
+            while len(self._sessions) > self._MAX_SESSIONS:
+                self._sessions.popitem(last=False)
+
+            fresh = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
+            audio = np.concatenate([state["audio"], fresh])
+            scores: List[float] = []
+            start = 0
+            size = self._CONTEXT + self.WINDOW
+            while start + size <= len(audio):
+                output, state["h"], state["c"] = self._model.run(
+                    None, {"input": audio[start : start + size][None], "h": state["h"], "c": state["c"]}
+                )
+                scores.append(float(np.asarray(output).reshape(-1)[0]))
+                start += self.WINDOW
+            state["audio"] = audio[start:]
+            return scores

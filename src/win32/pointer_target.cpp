@@ -1,5 +1,7 @@
 #include "win32/pointer_target.hpp"
 
+#include "core/base64.hpp"
+
 #include "win32/win_utils.hpp"
 
 #include <algorithm>
@@ -266,6 +268,33 @@ std::string words_at(const std::vector<OcrWord>& words, double x, double y) {
   return out;
 }
 
+namespace {
+
+// The part of the image within the given distance of a point; empty when nothing is left.
+BgraImage crop_around(const BgraImage& image, int x, int y, int half_width, int half_height) {
+  const int left = std::max(x - half_width, 0);
+  const int top = std::max(y - half_height, 0);
+  const int right = std::min(x + half_width, static_cast<int>(image.width));
+  const int bottom = std::min(y + half_height, static_cast<int>(image.height));
+  BgraImage crop;
+  if (right <= left || bottom <= top)
+    return crop;
+  crop.width = static_cast<std::uint32_t>(right - left);
+  crop.height = static_cast<std::uint32_t>(bottom - top);
+  const std::size_t stride = static_cast<std::size_t>(crop.width) * 4;
+  crop.pixels.resize(stride * crop.height);
+  for (std::uint32_t row = 0; row < crop.height; ++row) {
+    std::memcpy(crop.pixels.data() + row * stride,
+                image.pixels.data() + ((static_cast<std::size_t>(top) + row) * image.width +
+                                       static_cast<std::size_t>(left)) *
+                                          4,
+                stride);
+  }
+  return crop;
+}
+
+} // namespace
+
 PointerTarget read_pointer_target() {
   PointerTarget target;
   POINT pointer{};
@@ -283,32 +312,24 @@ PointerTarget read_pointer_target() {
   if (!shot)
     return target;
   constexpr int kHalfWidth = 420;
-  constexpr int kHalfHeight = 90;
+  constexpr int kHalfHeight = 200;
+  constexpr int kPictureHalfWidth = 320;
+  constexpr std::uint32_t kZoom = 2; // small interface fonts are misread at their real size
   const BgraImage& screen = shot.value().image;
   const int px = pointer.x - shot.value().left;
   const int py = pointer.y - shot.value().top;
-  const int left = std::max(px - kHalfWidth, 0);
-  const int top = std::max(py - kHalfHeight, 0);
-  const int right = std::min(px + kHalfWidth, static_cast<int>(screen.width));
-  const int bottom = std::min(py + kHalfHeight, static_cast<int>(screen.height));
-  if (right <= left || bottom <= top)
+  const BgraImage area = crop_around(screen, px, py, kHalfWidth, kHalfHeight);
+  if (area.pixels.empty())
     return target;
-
-  BgraImage crop;
-  crop.width = static_cast<std::uint32_t>(right - left);
-  crop.height = static_cast<std::uint32_t>(bottom - top);
-  crop.pixels.resize(static_cast<std::size_t>(crop.width) * crop.height * 4);
-  for (std::uint32_t row = 0; row < crop.height; ++row) {
-    std::memcpy(crop.pixels.data() + static_cast<std::size_t>(row) * crop.width * 4,
-                screen.pixels.data() + ((static_cast<std::size_t>(top) + row) * screen.width +
-                                        static_cast<std::size_t>(left)) *
-                                           4,
-                static_cast<std::size_t>(crop.width) * 4);
+  if (auto large = resize_bgra(area, area.width * kZoom, area.height * kZoom)) {
+    const auto words = recognize_words(large.value());
+    target.text = words_at(words, std::min(px, kHalfWidth) * static_cast<double>(kZoom),
+                           std::min(py, kHalfHeight) * static_cast<double>(kZoom));
+    for (const auto& word : words)
+      target.nearby += (target.nearby.empty() ? "" : " ") + word.text;
   }
-  constexpr std::uint32_t kZoom = 2; // small interface fonts are misread at their real size
-  if (auto large = resize_bgra(crop, crop.width * kZoom, crop.height * kZoom))
-    target.text = words_at(recognize_words(large.value()), (px - left) * static_cast<double>(kZoom),
-                           (py - top) * static_cast<double>(kZoom));
+  if (auto png = encode_png_bytes(crop_around(screen, px, py, kPictureHalfWidth, kHalfHeight)))
+    target.picture = core::base64::encode(png.value());
   return target;
 }
 

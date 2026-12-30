@@ -100,6 +100,14 @@ struct TtsTarget {
 // model talks about the pointer whenever it is mentioned, so it must not be in every turn.
 [[nodiscard]] bool may_refer_to_screen(std::string_view transcript);
 
+// Whether the words seen around the pointer are missing from the text of the window, so that they
+// must be part of a picture (or there are none, as on a photo).
+[[nodiscard]] bool points_at_picture(std::string_view nearby_words, std::string_view window_text);
+
+// Introduces a picture the user points at; goes before the question, in place of screen_note. A
+// small model answers from the page around the picture as soon as it is given that too.
+[[nodiscard]] std::string picture_note(std::string_view nearby_words);
+
 // Whether a question is about how something looks, which text alone cannot answer.
 [[nodiscard]] bool asks_about_picture(std::string_view transcript);
 
@@ -140,6 +148,12 @@ private:
                                                    std::span<const std::uint8_t> wav_bytes,
                                                    const std::optional<std::string>& api_key,
                                                    const CancellationToken& cancellation);
+
+// Asks the bundled server how likely each 32 ms of 16 kHz audio is to be speech. Audio of one
+// `session` is a continuous stream. Other speech servers do not offer this and return an error.
+[[nodiscard]] Result<std::vector<float>>
+speech_probabilities(HttpClient& http, const VoiceConfig& config, std::string_view session,
+                     std::span<const std::int16_t> samples, const CancellationToken& cancellation);
 
 // Calls an OpenAI-compatible POST /audio/speech endpoint and returns raw WAV bytes.
 [[nodiscard]] Result<std::vector<std::uint8_t>>

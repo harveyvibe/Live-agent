@@ -6,8 +6,11 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <condition_variable>
 #include <cstddef>
 #include <cstring>
+#include <deque>
+#include <future>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -26,8 +29,14 @@
 namespace templlm::win32 {
 namespace {
 
-constexpr std::size_t kRecordBufferCount = 6;
-constexpr std::uint32_t kRecordChunkMs = 30;
+// One window of the voice activity model. Audio is judged a few windows at a time, because each
+// batch is a request to the speech server.
+constexpr std::size_t kRecordChunk = 512;
+constexpr std::size_t kChunksPerBatch = 3;
+constexpr DWORD kReadSliceMs = 50;
+constexpr std::size_t kHistorySamples = 45 * kMicrophoneRate;
+constexpr REFERENCE_TIME kCaptureBuffer = 10'000'000; // 1 s
+constexpr int kMaxDetectorFailures = 3;
 constexpr std::size_t kPlayBufferCount = 3;
 constexpr std::uint32_t kPlayChunkMs = 40;
 constexpr DWORD kWaitSliceMs = 20;
@@ -68,54 +77,6 @@ struct EventSignal {
   ~EventSignal() { close(); }
 };
 
-class PreRollBuffer {
-public:
-  explicit PreRollBuffer(std::size_t capacity) : buf_(capacity) {}
-
-  void push(const std::int16_t* data, std::size_t count) {
-    if (buf_.empty() || data == nullptr || count == 0) {
-      return;
-    }
-    if (count >= buf_.size()) {
-      const std::int16_t* tail = data + (count - buf_.size());
-      std::copy(tail, tail + buf_.size(), buf_.begin());
-      head_ = 0;
-      size_ = buf_.size();
-      return;
-    }
-    for (std::size_t i = 0; i < count; ++i) {
-      const std::size_t idx = (head_ + size_) % buf_.size();
-      buf_[idx] = data[i];
-      if (size_ < buf_.size()) {
-        ++size_;
-      } else {
-        head_ = (head_ + 1) % buf_.size();
-      }
-    }
-  }
-
-  void flush_into(std::vector<std::int16_t>& out) {
-    if (size_ == 0) {
-      return;
-    }
-    out.reserve(out.size() + size_);
-    const std::size_t first_part = std::min(size_, buf_.size() - head_);
-    out.insert(out.end(), buf_.begin() + static_cast<std::ptrdiff_t>(head_),
-               buf_.begin() + static_cast<std::ptrdiff_t>(head_ + first_part));
-    if (size_ > first_part) {
-      out.insert(out.end(), buf_.begin(),
-                 buf_.begin() + static_cast<std::ptrdiff_t>(size_ - first_part));
-    }
-    head_ = 0;
-    size_ = 0;
-  }
-
-private:
-  std::vector<std::int16_t> buf_;
-  std::size_t head_ = 0;
-  std::size_t size_ = 0;
-};
-
 [[nodiscard]] float compute_pcm16_rms(const std::int16_t* samples, std::size_t count) noexcept {
   if (samples == nullptr || count == 0) {
     return 0.0f;
@@ -127,14 +88,6 @@ private:
   }
   const double rms = std::sqrt(sum_sq / static_cast<double>(count));
   return static_cast<float>(std::clamp(rms, 0.0, 1.0));
-}
-
-[[nodiscard]] std::string wave_in_error(std::string_view context, MMRESULT mm) {
-  wchar_t text[MAXERRORLENGTH]{};
-  if (waveInGetErrorTextW(mm, text, MAXERRORLENGTH) == MMSYSERR_NOERROR) {
-    return std::string(context) + ": " + wide_to_utf8(text);
-  }
-  return std::string(context) + " (MMRESULT " + std::to_string(mm) + ")";
 }
 
 [[nodiscard]] std::string wave_out_error(std::string_view context, MMRESULT mm) {
@@ -268,23 +221,6 @@ struct ParsedWav {
   return Res::ok(out);
 }
 
-void cleanup_wave_in(HWAVEIN& hwi, std::vector<WAVEHDR>& headers,
-                     std::vector<bool>& prepared) noexcept {
-  if (hwi == nullptr) {
-    return;
-  }
-  waveInStop(hwi);
-  waveInReset(hwi);
-  for (std::size_t i = 0; i < headers.size(); ++i) {
-    if (i < prepared.size() && prepared[i]) {
-      waveInUnprepareHeader(hwi, &headers[i], sizeof(WAVEHDR));
-      prepared[i] = false;
-    }
-  }
-  waveInClose(hwi);
-  hwi = nullptr;
-}
-
 constexpr float kUnmutedLevel = 0.8f;
 constexpr REFERENCE_TIME kExclusiveBuffer = 1'000'000; // 100 ms
 constexpr DWORD kExclusiveMs = 200;
@@ -384,201 +320,396 @@ bool restart_microphone_stream() {
   return done;
 }
 
-core::Result<RecordedAudio>
-AudioRecorder::record_utterance(const VadOptions& opts, const core::CancellationToken& cancel,
-                                const std::function<void(float)>& on_level,
-                                const std::function<void()>& on_speech_start) {
-  using Res = core::Result<RecordedAudio>;
+struct MicrophoneStream::Impl {
+  std::mutex control; // start() and stop()
+  std::thread worker;
+  std::wstring device_id;
+  HANDLE stop_event = nullptr;
 
-  if (opts.sample_rate == 0 || opts.sample_rate > 192000) {
-    return Res::err("Invalid recording sample rate.");
+  mutable std::mutex mutex;
+  std::condition_variable changed;
+  std::deque<std::int16_t> samples; // the newest kHistorySamples
+  std::uint64_t end = 0;            // samples captured in total
+  std::uint32_t dropouts = 0;
+  bool running = false;
+  std::string error;
+
+  void capture(std::promise<core::Result<void>>& ready);
+  void finish(std::string reason) {
+    {
+      std::lock_guard lock(mutex);
+      running = false;
+      error = std::move(reason);
+    }
+    changed.notify_all();
   }
+};
 
-  RecordedAudio empty_audio;
-  empty_audio.sample_rate = opts.sample_rate;
-  empty_audio.speech_detected = false;
+namespace {
 
-  if (cancel.is_cancelled()) {
-    return Res::ok(std::move(empty_audio));
+std::string audio_error(const char* what, HRESULT hr) {
+  if (hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND))
+    return "No microphone found.";
+  if (hr == E_ACCESSDENIED)
+    return "Windows blocks the microphone for desktop apps (Settings > Privacy > Microphone).";
+  char code[16];
+  std::snprintf(code, sizeof(code), "0x%08lx", static_cast<unsigned long>(hr));
+  return std::string(what) + " (" + code + ")";
+}
+
+HRESULT default_microphone(Microsoft::WRL::ComPtr<IMMDevice>& device, std::wstring& id) {
+  Microsoft::WRL::ComPtr<IMMDeviceEnumerator> devices;
+  HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
+                                IID_PPV_ARGS(devices.GetAddressOf()));
+  if (SUCCEEDED(hr))
+    hr = devices->GetDefaultAudioEndpoint(eCapture, eConsole, device.ReleaseAndGetAddressOf());
+  LPWSTR raw = nullptr;
+  if (SUCCEEDED(hr) && SUCCEEDED(device->GetId(&raw))) {
+    id = raw;
+    CoTaskMemFree(raw);
   }
+  return hr;
+}
 
-  auto signal = std::make_shared<EventSignal>();
-  if (!signal->create()) {
+HRESULT open_capture(IMMDevice& device, bool raw, HANDLE ready,
+                     Microsoft::WRL::ComPtr<IAudioClient2>& client) {
+  HRESULT hr = device.Activate(__uuidof(IAudioClient2), CLSCTX_ALL, nullptr,
+                               reinterpret_cast<void**>(client.ReleaseAndGetAddressOf()));
+  if (FAILED(hr))
+    return hr;
+  AudioClientProperties properties{};
+  properties.cbSize = sizeof(properties);
+  properties.eCategory = AudioCategory_Other;
+  properties.Options = raw ? AUDCLNT_STREAMOPTIONS_RAW : AUDCLNT_STREAMOPTIONS_NONE;
+  hr = client->SetClientProperties(&properties);
+  if (FAILED(hr))
+    return hr;
+  constexpr DWORD kAutoConvert = 0x80000000; // AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+  constexpr DWORD kGoodResampler = 0x08000000;
+  WAVEFORMATEX format = make_pcm16_format(kMicrophoneRate, 1);
+  hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED,
+                          AUDCLNT_STREAMFLAGS_EVENTCALLBACK | kAutoConvert | kGoodResampler,
+                          kCaptureBuffer, 0, &format, nullptr);
+  return SUCCEEDED(hr) ? client->SetEventHandle(ready) : hr;
+}
+
+// Lets the thread run ahead of ordinary work, as audio threads should. Loaded on demand so that
+// nothing else depends on avrt.dll.
+class AudioPriority {
+public:
+  AudioPriority() : library_(LoadLibraryExW(L"avrt.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32)) {
+    if (library_ == nullptr)
+      return;
+    using Enter = HANDLE(WINAPI*)(LPCWSTR, LPDWORD);
+    DWORD index = 0;
+    if (auto enter = reinterpret_cast<Enter>(
+            reinterpret_cast<void*>(GetProcAddress(library_, "AvSetMmThreadCharacteristicsW"))))
+      task_ = enter(L"Pro Audio", &index);
+  }
+  ~AudioPriority() {
+    using Leave = BOOL(WINAPI*)(HANDLE);
+    if (task_ != nullptr) {
+      if (auto leave = reinterpret_cast<Leave>(
+              reinterpret_cast<void*>(GetProcAddress(library_, "AvRevertMmThreadCharacteristics"))))
+        leave(task_);
+    }
+    if (library_ != nullptr)
+      FreeLibrary(library_);
+  }
+  AudioPriority(const AudioPriority&) = delete;
+  AudioPriority& operator=(const AudioPriority&) = delete;
+
+private:
+  HMODULE library_ = nullptr;
+  HANDLE task_ = nullptr;
+};
+
+} // namespace
+
+void MicrophoneStream::Impl::capture(std::promise<core::Result<void>>& ready) {
+  using Res = core::Result<void>;
+  using Microsoft::WRL::ComPtr;
+  const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  const HANDLE packet = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  std::string reason;
+  {
+    ComPtr<IMMDevice> device;
+    ComPtr<IAudioClient2> client;
+    ComPtr<IAudioCaptureClient> reader;
+    HRESULT hr = default_microphone(device, device_id);
+    if (SUCCEEDED(hr)) {
+      // Raw skips the noise suppression of the driver, which eats soft speech.
+      hr = open_capture(*device.Get(), true, packet, client);
+      if (FAILED(hr))
+        hr = open_capture(*device.Get(), false, packet, client);
+    }
+    if (SUCCEEDED(hr))
+      hr = client->GetService(IID_PPV_ARGS(reader.GetAddressOf()));
+    if (SUCCEEDED(hr))
+      hr = client->Start();
+
+    if (FAILED(hr)) {
+      ready.set_value(Res::err(audio_error("Failed to open microphone", hr)));
+    } else {
+      {
+        std::lock_guard lock(mutex);
+        running = true;
+        error.clear();
+      }
+      ready.set_value(Res::ok());
+
+      const AudioPriority priority;
+      const HANDLE events[] = {stop_event, packet};
+      ULONGLONG last_packet_at = GetTickCount64();
+      bool first = true;
+      while (SUCCEEDED(hr)) {
+        if (WaitForMultipleObjects(2, events, FALSE, 200) == WAIT_OBJECT_0)
+          break;
+        UINT32 frames = 0;
+        while (SUCCEEDED(hr = reader->GetNextPacketSize(&frames)) && frames > 0) {
+          BYTE* data = nullptr;
+          DWORD flags = 0;
+          hr = reader->GetBuffer(&data, &frames, &flags, nullptr, nullptr);
+          if (FAILED(hr))
+            break;
+          {
+            std::lock_guard lock(mutex);
+            const auto* pcm = reinterpret_cast<const std::int16_t*>(data);
+            if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0)
+              samples.insert(samples.end(), frames, std::int16_t{0});
+            else
+              samples.insert(samples.end(), pcm, pcm + frames);
+            if (samples.size() > kHistorySamples)
+              samples.erase(samples.begin(),
+                            samples.end() - static_cast<std::ptrdiff_t>(kHistorySamples));
+            end += frames;
+            if (!first && (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0)
+              ++dropouts;
+          }
+          first = false;
+          last_packet_at = GetTickCount64();
+          reader->ReleaseBuffer(frames);
+          changed.notify_all();
+        }
+        if (SUCCEEDED(hr) && GetTickCount64() - last_packet_at > kDeviceStallMs) {
+          reason = "The microphone stopped sending audio.";
+          break;
+        }
+      }
+      if (FAILED(hr))
+        reason = audio_error("Microphone capture interrupted", hr);
+      client->Stop();
+    }
+  }
+  if (packet != nullptr)
+    CloseHandle(packet);
+  if (SUCCEEDED(com))
+    CoUninitialize();
+  finish(std::move(reason));
+}
+
+MicrophoneStream::MicrophoneStream() : impl_(std::make_unique<Impl>()) {}
+
+MicrophoneStream::~MicrophoneStream() {
+  stop();
+}
+
+core::Result<void> MicrophoneStream::start() {
+  using Res = core::Result<void>;
+  bool running = false;
+  {
+    std::lock_guard lock(impl_->mutex);
+    running = impl_->running;
+  }
+  if (running) {
+    // Follow the user to a headset that was plugged in meanwhile.
+    std::wstring now;
+    const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    {
+      Microsoft::WRL::ComPtr<IMMDevice> device;
+      (void)default_microphone(device, now);
+    }
+    if (SUCCEEDED(com))
+      CoUninitialize();
+    std::lock_guard control(impl_->control);
+    if (now.empty() || now == impl_->device_id)
+      return Res::ok();
+  }
+  stop();
+
+  std::lock_guard control(impl_->control);
+  impl_->stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  if (impl_->stop_event == nullptr)
     return Res::err("Failed to create audio capture event.");
+  std::promise<Res> ready;
+  auto opened = ready.get_future();
+  impl_->worker = std::thread(
+      [impl = impl_.get(), ready = std::move(ready)]() mutable { impl->capture(ready); });
+  return opened.get();
+}
+
+void MicrophoneStream::stop() {
+  std::lock_guard control(impl_->control);
+  if (impl_->stop_event != nullptr)
+    SetEvent(impl_->stop_event);
+  if (impl_->worker.joinable())
+    impl_->worker.join();
+  if (impl_->stop_event != nullptr) {
+    CloseHandle(impl_->stop_event);
+    impl_->stop_event = nullptr;
   }
-  cancel.on_cancel([signal]() { signal->signal(); });
+}
 
-  WAVEFORMATEX wfx = make_pcm16_format(opts.sample_rate, 1);
-  HWAVEIN hwi = nullptr;
-  MMRESULT mm = waveInOpen(&hwi, WAVE_MAPPER, &wfx, reinterpret_cast<DWORD_PTR>(signal->handle), 0,
-                           CALLBACK_EVENT);
-  if (mm != MMSYSERR_NOERROR) {
-    signal->close();
-    return Res::err(wave_in_error("Failed to open microphone", mm));
+std::uint64_t MicrophoneStream::position() const {
+  std::lock_guard lock(impl_->mutex);
+  return impl_->end;
+}
+
+std::uint32_t MicrophoneStream::take_dropouts() {
+  std::lock_guard lock(impl_->mutex);
+  return std::exchange(impl_->dropouts, 0);
+}
+
+core::Result<std::vector<std::int16_t>>
+MicrophoneStream::read(std::uint64_t& position, std::size_t count, std::uint32_t timeout_ms) {
+  using Res = core::Result<std::vector<std::int16_t>>;
+  std::unique_lock lock(impl_->mutex);
+  impl_->changed.wait_for(lock, std::chrono::milliseconds(timeout_ms),
+                          [&] { return impl_->end >= position + count || !impl_->running; });
+  const std::uint64_t oldest = impl_->end - impl_->samples.size();
+  position = std::max(position, oldest);
+  if (impl_->end < position + count) {
+    if (impl_->running)
+      return Res::ok({});
+    return Res::err(impl_->error.empty() ? "The microphone is closed." : impl_->error);
   }
+  const auto from = impl_->samples.begin() + static_cast<std::ptrdiff_t>(position - oldest);
+  position += count;
+  return Res::ok(std::vector<std::int16_t>(from, from + static_cast<std::ptrdiff_t>(count)));
+}
 
-  const std::size_t samples_per_chunk = std::max<std::size_t>(
-      1, (static_cast<std::size_t>(opts.sample_rate) * kRecordChunkMs) / 1000u);
-  const DWORD bytes_per_chunk = static_cast<DWORD>(samples_per_chunk * sizeof(std::int16_t));
+namespace {
 
-  std::vector<std::vector<std::int16_t>> buffers(kRecordBufferCount,
-                                                 std::vector<std::int16_t>(samples_per_chunk));
-  std::vector<WAVEHDR> headers(kRecordBufferCount);
-  std::vector<bool> prepared(kRecordBufferCount, false);
+// Judges a batch of audio, one probability per chunk. Without an answer, loudness decides.
+class ChunkJudge {
+public:
+  explicit ChunkJudge(const SpeechDetector& detector) : detector_(detector) {}
 
-  for (std::size_t i = 0; i < kRecordBufferCount; ++i) {
-    headers[i] = WAVEHDR{};
-    headers[i].lpData = reinterpret_cast<LPSTR>(buffers[i].data());
-    headers[i].dwBufferLength = bytes_per_chunk;
-
-    mm = waveInPrepareHeader(hwi, &headers[i], sizeof(WAVEHDR));
-    if (mm != MMSYSERR_NOERROR) {
-      cleanup_wave_in(hwi, headers, prepared);
-      signal->close();
-      return Res::err(wave_in_error("Failed to prepare audio input buffer", mm));
+  [[nodiscard]] std::vector<std::optional<double>> judge(std::span<const std::int16_t> batch) {
+    std::vector<std::optional<double>> out(batch.size() / kRecordChunk);
+    if (batch.empty() || !detector_ || failures_ >= kMaxDetectorFailures)
+      return out;
+    const auto scores = detector_(batch);
+    if (!scores || scores->size() != out.size()) {
+      ++failures_;
+      return out;
     }
-    prepared[i] = true;
-
-    mm = waveInAddBuffer(hwi, &headers[i], sizeof(WAVEHDR));
-    if (mm != MMSYSERR_NOERROR) {
-      cleanup_wave_in(hwi, headers, prepared);
-      signal->close();
-      return Res::err(wave_in_error("Failed to queue audio input buffer", mm));
-    }
+    failures_ = 0;
+    std::copy(scores->begin(), scores->end(), out.begin());
+    return out;
   }
 
-  mm = waveInStart(hwi);
-  if (mm != MMSYSERR_NOERROR) {
-    cleanup_wave_in(hwi, headers, prepared);
-    signal->close();
-    return Res::err(wave_in_error("Failed to start microphone capture", mm));
-  }
+private:
+  const SpeechDetector& detector_;
+  int failures_ = 0;
+};
 
-  const std::size_t pre_roll_samples =
-      (static_cast<std::size_t>(opts.sample_rate) * opts.pre_roll_ms) / 1000u;
-  PreRollBuffer pre_roll(pre_roll_samples);
+constexpr std::uint32_t kChunkMs = kRecordChunk * 1000 / kMicrophoneRate;
 
+} // namespace
+
+core::Result<RecordedAudio> AudioRecorder::record_utterance(
+    MicrophoneStream& microphone, const VadOptions& opts, const core::CancellationToken& cancel,
+    const std::function<void(float)>& on_level, const std::function<void()>& on_speech_start) {
+  using Res = core::Result<RecordedAudio>;
   RecordedAudio result;
-  result.sample_rate = opts.sample_rate;
-  result.speech_detected = false;
+  if (cancel.is_cancelled())
+    return Res::ok(std::move(result));
+  if (auto started = microphone.start(); !started)
+    return Res::err(started.error());
 
-  std::size_t next_idx = 0;
+  using Event = core::voice::Endpointer::Event;
   core::voice::Endpointer endpointer(
       {opts.energy_threshold, opts.silence_ms, opts.min_speech_ms, opts.pause_ms}, gate_);
-  using Event = core::voice::Endpointer::Event;
+  ChunkJudge judge(opts.detector);
+  std::uint64_t position = opts.start_at.value_or(microphone.position());
+  const std::size_t pre_roll = static_cast<std::size_t>(kMicrophoneRate) * opts.pre_roll_ms / 1000u;
+  std::vector<std::int16_t> before; // what was heard before speech, so that its onset is kept
   std::uint64_t waited_samples = 0;
-  ULONGLONG last_buffer_at = GetTickCount64();
   bool done = false;
 
   while (!done && !cancel.is_cancelled()) {
-    bool processed_any = false;
-    while (!done && !cancel.is_cancelled() && (headers[next_idx].dwFlags & WHDR_DONE) != 0) {
-      processed_any = true;
-      WAVEHDR& hdr = headers[next_idx];
-      const std::size_t count =
-          static_cast<std::size_t>(hdr.dwBytesRecorded) / sizeof(std::int16_t);
-      const std::int16_t* pcm = buffers[next_idx].data();
-
-      if (count > 0) {
-        const float rms = compute_pcm16_rms(pcm, count);
-        if (on_level) {
-          on_level(rms);
-        }
-
-        result.has_signal = result.has_signal || rms > 0.0f;
-        const auto event =
-            endpointer.push(rms, static_cast<std::uint32_t>((count * 1000ULL) / opts.sample_rate));
-        if (event == Event::Start) {
-          result.speech_detected = true;
-          pre_roll.flush_into(result.samples);
-        }
-        if (result.speech_detected) {
-          result.samples.insert(result.samples.end(), pcm, pcm + count);
-        } else {
-          pre_roll.push(pcm, count);
-          waited_samples += count;
-        }
-
-        switch (event) {
-        case Event::Start:
-          if (on_speech_start)
-            on_speech_start();
-          break;
-        case Event::Pause:
-          if (opts.on_pause)
-            opts.on_pause(result.samples);
-          break;
-        case Event::Resume:
-          if (opts.on_resume)
-            opts.on_resume();
-          break;
-        case Event::End:
-          done = true;
-          break;
-        case Event::Discard:
-          pre_roll.push(result.samples.data(), result.samples.size());
-          result.samples.clear();
-          result.speech_detected = false;
-          break;
-        case Event::None:
-          break;
-        }
-
-        const std::uint64_t length =
-            result.speech_detected ? result.samples.size() : waited_samples;
-        if (opts.max_record_ms > 0 && (length * 1000ULL) / opts.sample_rate >= opts.max_record_ms) {
-          done = true;
-        }
-      }
-
-      if (!done && !cancel.is_cancelled()) {
-        hdr.dwFlags &= ~static_cast<DWORD>(WHDR_DONE);
-        hdr.dwBytesRecorded = 0;
-        mm = waveInAddBuffer(hwi, &hdr, sizeof(WAVEHDR));
-        if (mm != MMSYSERR_NOERROR) {
-          cleanup_wave_in(hwi, headers, prepared);
-          signal->close();
-          if (on_level) {
-            on_level(0.0f);
-          }
-          return Res::err(wave_in_error("Microphone capture interrupted", mm));
-        }
-      }
-
-      next_idx = (next_idx + 1) % kRecordBufferCount;
+    auto batch = microphone.read(position, kRecordChunk * kChunksPerBatch, kReadSliceMs);
+    if (!batch) {
+      if (on_level)
+        on_level(0.0f);
+      return Res::err(batch.error());
     }
+    const auto speech = judge.judge(batch.value());
+    for (std::size_t i = 0; i < speech.size() && !done && !cancel.is_cancelled(); ++i) {
+      const auto pcm =
+          std::span<const std::int16_t>(batch.value()).subspan(i * kRecordChunk, kRecordChunk);
+      const float rms = compute_pcm16_rms(pcm.data(), pcm.size());
+      if (on_level)
+        on_level(rms);
+      result.has_signal = result.has_signal || rms > 0.0f;
 
-    if (processed_any) {
-      last_buffer_at = GetTickCount64();
-    } else if (!done && !cancel.is_cancelled()) {
-      if (GetTickCount64() - last_buffer_at > kDeviceStallMs) {
-        cleanup_wave_in(hwi, headers, prepared);
-        signal->close();
-        return Res::err("The microphone stopped sending audio.");
+      const auto event = endpointer.push(rms, kChunkMs, speech[i]);
+      if (event == Event::Start) {
+        result.speech_detected = true;
+        result.samples = std::exchange(before, {});
       }
-      WaitForSingleObject(signal->handle, kWaitSliceMs);
+      if (result.speech_detected) {
+        result.samples.insert(result.samples.end(), pcm.begin(), pcm.end());
+      } else {
+        before.insert(before.end(), pcm.begin(), pcm.end());
+        waited_samples += pcm.size();
+      }
+
+      switch (event) {
+      case Event::Start:
+        if (on_speech_start)
+          on_speech_start();
+        break;
+      case Event::Pause:
+        if (opts.on_pause)
+          opts.on_pause(result.samples);
+        break;
+      case Event::Resume:
+        if (opts.on_resume)
+          opts.on_resume();
+        break;
+      case Event::End:
+        done = true;
+        break;
+      case Event::Discard:
+        before = std::exchange(result.samples, {});
+        result.speech_detected = false;
+        break;
+      case Event::None:
+        break;
+      }
+      if (before.size() > pre_roll)
+        before.erase(before.begin(), before.end() - static_cast<std::ptrdiff_t>(pre_roll));
+
+      const std::uint64_t length = result.speech_detected ? result.samples.size() : waited_samples;
+      if (opts.max_record_ms > 0 && length * 1000u / kMicrophoneRate >= opts.max_record_ms)
+        done = true;
     }
   }
 
-  cleanup_wave_in(hwi, headers, prepared);
-  signal->close();
-
-  if (on_level) {
+  if (on_level)
     on_level(0.0f);
-  }
-
-  if (cancel.is_cancelled()) {
-    return Res::ok(std::move(empty_audio));
-  }
-  return Res::ok(std::move(result));
+  return Res::ok(cancel.is_cancelled() ? RecordedAudio{} : std::move(result));
 }
 
 struct BargeInMonitor::Impl {
   std::mutex mutex;
   std::thread worker;
-  std::shared_ptr<EventSignal> signal;
   std::atomic<bool> stop_requested{false};
   std::atomic<bool> running{false};
+  core::voice::SpeechGate gate;
+  core::voice::EchoGuard guard; // what it learned about the loudspeakers helps the next reply
 };
 
 BargeInMonitor::BargeInMonitor() : impl_(std::make_unique<Impl>()) {}
@@ -587,146 +718,54 @@ BargeInMonitor::~BargeInMonitor() {
   stop();
 }
 
-core::Result<void> BargeInMonitor::start(double energy_threshold, std::function<void()> on_barge_in,
-                                         std::uint32_t sustain_ms, std::uint32_t sample_rate) {
+core::Result<void> BargeInMonitor::start(MicrophoneStream& microphone, SpeechDetector detector,
+                                         double sensitivity, std::function<float()> playback_level,
+                                         std::function<void(std::uint64_t)> on_barge_in) {
   using Res = core::Result<void>;
   stop();
+  if (auto started = microphone.start(); !started)
+    return Res::err(started.error());
 
-  if (sample_rate == 0 || sample_rate > 192000) {
-    return Res::err("Invalid sample rate for barge-in monitor.");
-  }
-
-  auto signal = std::make_shared<EventSignal>();
-  if (!signal->create()) {
-    return Res::err("Failed to create barge-in monitor event.");
-  }
-
-  WAVEFORMATEX wfx = make_pcm16_format(sample_rate, 1);
-  HWAVEIN hwi = nullptr;
-  MMRESULT mm = waveInOpen(&hwi, WAVE_MAPPER, &wfx, reinterpret_cast<DWORD_PTR>(signal->handle), 0,
-                           CALLBACK_EVENT);
-  if (mm != MMSYSERR_NOERROR) {
-    signal->close();
-    return Res::err(wave_in_error("Failed to open microphone for barge-in", mm));
-  }
-
-  const std::size_t samples_per_chunk =
-      std::max<std::size_t>(1, (static_cast<std::size_t>(sample_rate) * kRecordChunkMs) / 1000u);
-  const DWORD bytes_per_chunk = static_cast<DWORD>(samples_per_chunk * sizeof(std::int16_t));
-
-  auto buffers = std::make_shared<std::vector<std::vector<std::int16_t>>>(
-      kRecordBufferCount, std::vector<std::int16_t>(samples_per_chunk));
-  auto headers = std::make_shared<std::vector<WAVEHDR>>(kRecordBufferCount);
-  auto prepared = std::make_shared<std::vector<bool>>(kRecordBufferCount, false);
-
-  for (std::size_t i = 0; i < kRecordBufferCount; ++i) {
-    (*headers)[i] = WAVEHDR{};
-    (*headers)[i].lpData = reinterpret_cast<LPSTR>((*buffers)[i].data());
-    (*headers)[i].dwBufferLength = bytes_per_chunk;
-
-    mm = waveInPrepareHeader(hwi, &(*headers)[i], sizeof(WAVEHDR));
-    if (mm != MMSYSERR_NOERROR) {
-      cleanup_wave_in(hwi, *headers, *prepared);
-      signal->close();
-      return Res::err(wave_in_error("Failed to prepare barge-in buffer", mm));
-    }
-    (*prepared)[i] = true;
-
-    mm = waveInAddBuffer(hwi, &(*headers)[i], sizeof(WAVEHDR));
-    if (mm != MMSYSERR_NOERROR) {
-      cleanup_wave_in(hwi, *headers, *prepared);
-      signal->close();
-      return Res::err(wave_in_error("Failed to queue barge-in buffer", mm));
-    }
-  }
-
-  mm = waveInStart(hwi);
-  if (mm != MMSYSERR_NOERROR) {
-    cleanup_wave_in(hwi, *headers, *prepared);
-    signal->close();
-    return Res::err(wave_in_error("Failed to start barge-in capture", mm));
-  }
-
-  std::lock_guard<std::mutex> lock(impl_->mutex);
+  std::lock_guard lock(impl_->mutex);
   impl_->stop_requested.store(false, std::memory_order_release);
   impl_->running.store(true, std::memory_order_release);
-  impl_->signal = signal;
-
-  impl_->worker = std::thread([this, hwi, signal, buffers, headers, prepared, energy_threshold,
-                               sustain_ms, sample_rate, cb = std::move(on_barge_in)]() mutable {
-    HWAVEIN device = hwi;
-    std::size_t next_idx = 0;
-    std::uint64_t sustained_samples = 0;
+  impl_->worker = std::thread([this, &microphone, detector = std::move(detector), sensitivity,
+                               playback_level = std::move(playback_level),
+                               on_barge_in = std::move(on_barge_in)] {
+    ChunkJudge judge(detector);
+    std::uint64_t position = microphone.position();
+    impl_->guard.begin_reply();
     bool triggered = false;
-
-    while (!impl_->stop_requested.load(std::memory_order_acquire) && !triggered) {
-      bool processed_any = false;
-      while (!impl_->stop_requested.load(std::memory_order_acquire) && !triggered &&
-             ((*headers)[next_idx].dwFlags & WHDR_DONE) != 0) {
-        processed_any = true;
-        WAVEHDR& hdr = (*headers)[next_idx];
-        const std::size_t count =
-            static_cast<std::size_t>(hdr.dwBytesRecorded) / sizeof(std::int16_t);
-        if (count > 0) {
-          const float rms = compute_pcm16_rms((*buffers)[next_idx].data(), count);
-          if (static_cast<double>(rms) >= energy_threshold) {
-            sustained_samples += count;
-            const std::uint64_t sustained_ms = (sustained_samples * 1000ULL) / sample_rate;
-            if (sustained_ms >= sustain_ms) {
-              triggered = true;
-            }
-          } else {
-            sustained_samples = 0;
-          }
-        }
-
-        if (!triggered && !impl_->stop_requested.load(std::memory_order_acquire)) {
-          hdr.dwFlags &= ~static_cast<DWORD>(WHDR_DONE);
-          hdr.dwBytesRecorded = 0;
-          if (waveInAddBuffer(device, &hdr, sizeof(WAVEHDR)) != MMSYSERR_NOERROR) {
-            break;
-          }
-        }
-        next_idx = (next_idx + 1) % kRecordBufferCount;
-      }
-
-      if (!triggered && !impl_->stop_requested.load(std::memory_order_acquire) && !processed_any) {
-        WaitForSingleObject(signal->handle, kWaitSliceMs);
+    while (!triggered && !impl_->stop_requested.load(std::memory_order_acquire)) {
+      auto batch = microphone.read(position, kRecordChunk * kChunksPerBatch, kReadSliceMs);
+      if (!batch)
+        break;
+      const float playback = playback_level();
+      const auto speech = judge.judge(batch.value());
+      for (std::size_t i = 0; i < speech.size() && !triggered; ++i) {
+        const float rms = compute_pcm16_rms(batch.value().data() + i * kRecordChunk, kRecordChunk);
+        const bool loud = impl_->gate.push(rms, kChunkMs, sensitivity);
+        triggered =
+            impl_->guard.push(rms, playback, speech[i] ? *speech[i] >= 0.5 : loud, kChunkMs);
       }
     }
-
-    cleanup_wave_in(device, *headers, *prepared);
-    signal->close();
     impl_->running.store(false, std::memory_order_release);
-
-    if (triggered && cb) {
-      cb();
-    }
+    if (triggered && !impl_->stop_requested.load(std::memory_order_acquire))
+      on_barge_in(position);
   });
-
   return Res::ok();
 }
 
 void BargeInMonitor::stop() {
   impl_->stop_requested.store(true, std::memory_order_release);
-
   std::thread to_join;
-  std::shared_ptr<EventSignal> sig;
   {
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    sig = impl_->signal;
-    if (impl_->worker.joinable() && impl_->worker.get_id() != std::this_thread::get_id()) {
+    std::lock_guard lock(impl_->mutex);
+    if (impl_->worker.joinable() && impl_->worker.get_id() != std::this_thread::get_id())
       to_join = std::move(impl_->worker);
-      impl_->signal.reset();
-    }
   }
-
-  if (sig) {
-    sig->signal();
-  }
-  if (to_join.joinable()) {
+  if (to_join.joinable())
     to_join.join();
-  }
   impl_->running.store(false, std::memory_order_release);
 }
 

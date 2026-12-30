@@ -375,7 +375,7 @@ VoiceConfig live_profile(const VoiceConfig& config) {
     live.stt_model = "zipformer";
   if (is_loopback(config.tts_base_url) && config.tts_routing == TtsRouting::Auto) {
     live.tts_routing = TtsRouting::Custom;
-    live.tts_model = "piper";
+    live.tts_model = "live";
     live.tts_voice_custom = "auto";
   }
   live.vad_silence_ms = std::min(config.vad_silence_ms, kLiveSilenceMs);
@@ -420,8 +420,12 @@ TtsTarget resolve_tts_target(const VoiceConfig& config, std::string_view sentenc
     return TtsTarget{"kokoro", config.tts_voice_en.empty() ? "af_heart" : config.tts_voice_en,
                      SpeechLanguage::English};
   case TtsRouting::Custom: {
-    if (config.tts_model == "piper" && config.tts_voice_custom == "auto")
-      return TtsTarget{"piper", detected == SpeechLanguage::Vietnamese ? "vi" : "en", detected};
+    if (config.tts_model == "live" && config.tts_voice_custom == "auto") {
+      if (detected == SpeechLanguage::English)
+        return TtsTarget{"live", "en", detected};
+      const bool named = !config.tts_voice_vi.empty() && config.tts_voice_vi != kDefaultTtsVoiceVi;
+      return TtsTarget{"live", named ? "vi:" + config.tts_voice_vi : "vi", detected};
+    }
     const std::string model = config.tts_model.empty() ? "tts-1" : config.tts_model;
     const std::string voice = !config.tts_voice_custom.empty()           ? config.tts_voice_custom
                               : (detected == SpeechLanguage::Vietnamese) ? config.tts_voice_vi
@@ -457,16 +461,42 @@ std::vector<std::string> lower_words(std::string_view text) {
 
 bool may_refer_to_screen(std::string_view transcript) {
   static constexpr std::string_view kWords[] = {
-      "này",    "nầy",    "đây",    "kia",    "đó",     "đấy",   "ấy",       "nó",
-      "gì",     "trỏ",    "chuột",  "hình",   "dòng",   "mục",   "tệp",      "nút",
-      "xóa",    "xoá",    "mở",     "bấm",    "nhấn",   "chọn",  "dịch",     "đọc",
-      "lỗi",    "file",   "folder", "this",   "that",   "these", "those",    "here",
-      "there",  "it",     "mouse",  "cursor", "screen", "line",  "button",   "icon",
-      "delete", "remove", "open",   "click",  "read",   "error", "pointing", "window"};
+      "này",    "nầy",      "đây",    "kia",   "đó",     "đấy",    "ấy",    "nó",    "gì",
+      "trỏ",    "chuột",    "hình",   "dòng",  "mục",    "tệp",    "nút",   "xóa",   "xoá",
+      "mở",     "bấm",      "nhấn",   "chọn",  "dịch",   "đọc",    "lỗi",   "file",  "folder",
+      "this",   "that",     "these",  "those", "here",   "there",  "it",    "mouse", "cursor",
+      "screen", "line",     "button", "icon",  "delete", "remove", "open",  "click", "read",
+      "error",  "pointing", "window", "tranh", "truyện", "meme",   "panel", "comic"};
   const auto words = lower_words(transcript);
+  // "cái ô đầu tiên" is a panel, but "Ô hay" is an exclamation.
+  if (std::find(words.begin() + 1, words.end(), "ô") != words.end())
+    return true;
   return std::any_of(words.begin(), words.end(), [](const std::string& word) {
     return std::find(std::begin(kWords), std::end(kWords), word) != std::end(kWords);
   });
+}
+
+bool points_at_picture(std::string_view nearby_words, std::string_view window_text) {
+  constexpr std::size_t kLongEnough = 3; // shorter words match by accident
+  const auto seen = lower_words(window_text);
+  std::size_t total = 0;
+  std::size_t missing = 0;
+  for (const auto& word : lower_words(nearby_words)) {
+    if (word.size() < kLongEnough)
+      continue;
+    ++total;
+    missing += std::find(seen.begin(), seen.end(), word) == seen.end();
+  }
+  return total < 3 || missing * 2 > total; // OCR misreads some words of ordinary text
+}
+
+std::string picture_note(std::string_view nearby_words) {
+  std::string words = utf8::bounded(utf8::trim_ascii(nearby_words), 400);
+  std::replace(words.begin(), words.end(), '"', ' ');
+  std::string out = "[The user points at the attached picture.";
+  if (!words.empty())
+    out += " Printed in it around the pointer: \"" + words + "\".";
+  return out + "]\n\n";
 }
 
 bool asks_about_picture(std::string_view transcript) {
@@ -854,6 +884,39 @@ Result<std::string> transcribe_audio(HttpClient& http, const VoiceConfig& config
     return Result<std::string>::err("STT server returned an invalid JSON response.");
   }
   return Result<std::string>::ok(std::string(utf8::trim_ascii(j.at("text").get<std::string>())));
+}
+
+Result<std::vector<float>> speech_probabilities(HttpClient& http, const VoiceConfig& config,
+                                                std::string_view session,
+                                                std::span<const std::int16_t> samples,
+                                                const CancellationToken& cancellation) {
+  using Res = Result<std::vector<float>>;
+  HttpRequest req;
+  req.method = "POST";
+  req.url =
+      trim_trailing_slashes(config.stt_base_url) + "/audio/vad?session=" + std::string(session);
+  req.disable_proxy = is_loopback(req.url);
+  req.headers.emplace_back("Content-Type", "application/octet-stream");
+  req.body.assign(reinterpret_cast<const char*>(samples.data()), samples.size_bytes());
+  req.connect_timeout_ms = 500;
+  req.timeout_ms = 1500; // the microphone keeps buffering meanwhile
+  req.max_response_bytes = 64 * 1024;
+
+  auto resp = http.send(req, cancellation);
+  if (!resp)
+    return Res::err("VAD request failed: " + resp.error().message);
+  if (resp.value().status_code != 200)
+    return Res::err("VAD server returned HTTP " + std::to_string(resp.value().status_code));
+  const auto j = nlohmann::json::parse(resp.value().body, nullptr, false);
+  if (!j.is_object() || !j.contains("speech") || !j.at("speech").is_array())
+    return Res::err("VAD server returned an invalid response.");
+  std::vector<float> scores;
+  for (const auto& score : j.at("speech")) {
+    if (!score.is_number())
+      return Res::err("VAD server returned an invalid response.");
+    scores.push_back(score.get<float>());
+  }
+  return Res::ok(std::move(scores));
 }
 
 Result<std::vector<std::uint8_t>> synthesize_speech(HttpClient& http, const VoiceConfig& config,
